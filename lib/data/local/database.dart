@@ -1,0 +1,312 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'finance_dao.dart';
+
+part 'database.g.dart';
+
+/// Multi-account ledger table storing account metadata and initial minor-unit
+/// balances (SRS Section 6.2).
+class Accounts extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get name => text().withLength(min: 1, max: 64)();
+  TextColumn get type => text()(); // 'bank', 'cash', 'card', 'wallet', 'savings'
+  TextColumn get currencyCode =>
+      text().withLength(min: 3, max: 3).withDefault(const Constant('USD'))();
+  IntColumn get initialBalanceMinor =>
+      integer().withDefault(const Constant(0))();
+  TextColumn get iconKey =>
+      text().withDefault(const Constant('account_bank'))();
+  IntColumn get colorValue =>
+      integer().withDefault(const Constant(0xFF4F46E5))();
+  BoolColumn get isExcludedFromNetWorth =>
+      boolean().withDefault(const Constant(false))();
+  BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Income/Expense category taxonomy table with vector icon keys and ARGB color
+/// swatches (SRS Section 6.2).
+class Categories extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get name => text().withLength(min: 1, max: 64)();
+  TextColumn get type => text()(); // 'income' or 'expense'
+  TextColumn get iconKey =>
+      text().withDefault(const Constant('cat_shopping'))();
+  IntColumn get colorValue =>
+      integer().withDefault(const Constant(0xFF64748B))();
+  BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Financial transactions ledger storing minor-unit integers (`amountMinor`)
+/// for income, expense, and inter-account transfers (SRS Section 6.2).
+class Transactions extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  IntColumn get amountMinor => integer()(); // Minor units (e.g., Cents/Paise)
+  TextColumn get type => text()(); // 'income', 'expense', 'transfer'
+  @ReferenceName('outgoingTransactions')
+  TextColumn get accountId => text().references(Accounts, #id)();
+  @ReferenceName('incomingTransactions')
+  TextColumn get toAccountId => text().nullable().references(Accounts, #id)();
+  TextColumn get categoryId => text().nullable().references(Categories, #id)();
+  @ReferenceName('goalTransactions')
+  TextColumn get goalId => text().nullable().references(SavingsGoals, #id)();
+  DateTimeColumn get timestamp => dateTime()();
+  TextColumn get note =>
+      text().withLength(min: 0, max: 255).withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Per-category monthly spending limits in minor units (SRS Section 6.2).
+class Budgets extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get categoryId => text().references(Categories, #id)();
+  IntColumn get limitAmountMinor => integer()();
+  TextColumn get yearMonth => text().withLength(min: 7, max: 7)(); // YYYY-MM
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Recurring monthly/yearly subscriptions & bill reminders table.
+class Bills extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get title => text().withLength(min: 1, max: 64)();
+  IntColumn get amountMinor => integer()();
+  TextColumn get frequency => text()(); // 'monthly' or 'yearly'
+  DateTimeColumn get nextDueDate => dateTime()();
+  IntColumn get reminderDaysBefore =>
+      integer().withDefault(const Constant(1))();
+  IntColumn get reminderHour => integer().withDefault(const Constant(9))();
+  IntColumn get reminderMinute => integer().withDefault(const Constant(0))();
+  TextColumn get accountId => text().nullable().references(Accounts, #id)();
+  TextColumn get categoryId => text().nullable().references(Categories, #id)();
+  TextColumn get iconKey =>
+      text().withDefault(const Constant('cat_utilities'))();
+  IntColumn get colorValue =>
+      integer().withDefault(const Constant(0xFF4F46E5))();
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+  TextColumn get note =>
+      text().withLength(min: 0, max: 255).withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Savings goals & daily/recurring saving reminder plans.
+class SavingsGoals extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get title => text().withLength(min: 1, max: 64)();
+  IntColumn get targetAmountMinor => integer()();
+  IntColumn get defaultDailyAmountMinor => integer()();
+  @ReferenceName('savingsSourceGoals')
+  TextColumn get fromAccountId => text().references(Accounts, #id)();
+  @ReferenceName('savingsTargetGoals')
+  TextColumn get toAccountId => text().references(Accounts, #id)();
+  DateTimeColumn get targetDate => dateTime().nullable()();
+  BoolColumn get reminderEnabled =>
+      boolean().withDefault(const Constant(true))();
+  IntColumn get reminderHour => integer().withDefault(const Constant(20))();
+  IntColumn get reminderMinute => integer().withDefault(const Constant(0))();
+  TextColumn get iconKey =>
+      text().withDefault(const Constant('util_savings'))();
+  IntColumn get colorValue =>
+      integer().withDefault(const Constant(0xFF10B981))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DriftDatabase(
+  tables: [Accounts, Categories, Transactions, Budgets, Bills, SavingsGoals],
+  daos: [FinanceDao],
+)
+class AppDatabase extends _$AppDatabase {
+  AppDatabase() : super(_openConnection());
+
+  /// Isolated constructor for unit tests (e.g., `NativeDatabase.memory()`).
+  AppDatabase.forTesting(super.e);
+
+  @override
+  int get schemaVersion => 3;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (Migrator m) async {
+          await m.createAll();
+
+          // Performance indexes for 10,000+ record ledger queries & sync deltas.
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transactions_timestamp '
+            'ON transactions(timestamp);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transactions_account '
+            'ON transactions(account_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transactions_to_account '
+            'ON transactions(to_account_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transactions_category '
+            'ON transactions(category_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transactions_goal '
+            'ON transactions(goal_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_budgets_year_month '
+            'ON budgets(year_month);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_bills_next_due '
+            'ON bills(next_due_date);',
+          );
+
+          // Seed initial default categories and primary checking account.
+          await seedDefaults();
+        },
+        onUpgrade: (Migrator m, int from, int to) async {
+          if (from < 2) {
+            await m.createTable(bills);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_bills_next_due '
+              'ON bills(next_due_date);',
+            );
+          }
+          if (from < 3) {
+            await m.createTable(savingsGoals);
+            await m.addColumn(transactions, transactions.goalId);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_transactions_goal '
+              'ON transactions(goal_id);',
+            );
+          }
+        },
+        beforeOpen: (details) async {
+          await customStatement('PRAGMA foreign_keys = ON;');
+        },
+      );
+
+  /// Seeds default initial categories and the primary checking account.
+  Future<void> seedDefaults() async {
+    await batch((b) {
+      b.insertAll(
+        categories,
+        [
+          CategoriesCompanion.insert(
+            id: 'c1-init-food',
+            name: 'Food & Dining',
+            type: 'expense',
+            iconKey: const Value('cat_food'),
+            colorValue: const Value(0xFFF43F5E),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c2-init-groceries',
+            name: 'Groceries',
+            type: 'expense',
+            iconKey: const Value('cat_groceries'),
+            colorValue: const Value(0xFFFB923C),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c3-init-salary',
+            name: 'Salary',
+            type: 'income',
+            iconKey: const Value('cat_salary'),
+            colorValue: const Value(0xFF10B981),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c4-init-transport',
+            name: 'Transport',
+            type: 'expense',
+            iconKey: const Value('cat_transport'),
+            colorValue: const Value(0xFF0EA5E9),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c5-init-utilities',
+            name: 'Utilities',
+            type: 'expense',
+            iconKey: const Value('cat_utilities'),
+            colorValue: const Value(0xFFF59E0B),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c6-init-entertainment',
+            name: 'Entertainment',
+            type: 'expense',
+            iconKey: const Value('cat_entertainment'),
+            colorValue: const Value(0xFF8B5CF6),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c7-init-housing',
+            name: 'Housing',
+            type: 'expense',
+            iconKey: const Value('cat_housing'),
+            colorValue: const Value(0xFF6366F1),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c8-init-freelance',
+            name: 'Freelance',
+            type: 'income',
+            iconKey: const Value('cat_freelance'),
+            colorValue: const Value(0xFF14B8A6),
+          ),
+        ],
+        mode: InsertMode.insertOrIgnore,
+      );
+
+      b.insertAll(
+        accounts,
+        [
+          AccountsCompanion.insert(
+            id: 'a1-init-checking',
+            name: 'Main Checking',
+            type: 'bank',
+            initialBalanceMinor: const Value(0),
+            iconKey: const Value('account_bank'),
+            colorValue: const Value(0xFF4F46E5),
+          ),
+        ],
+        mode: InsertMode.insertOrIgnore,
+      );
+    });
+  }
+}
+
+LazyDatabase _openConnection() {
+  return LazyDatabase(() async {
+    final dbFolder = await getApplicationDocumentsDirectory();
+    final file = File(p.join(dbFolder.path, 'finledger_local.sqlite'));
+    return NativeDatabase.createInBackground(file);
+  });
+}
