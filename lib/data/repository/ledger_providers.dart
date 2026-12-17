@@ -32,7 +32,11 @@ final financeDaoProvider = Provider<FinanceDao>((ref) {
 
 /// Encrypted preference storage provider (gracefully degrades in tests).
 final securePrefsStorageProvider = Provider<FlutterSecureStorage>((ref) {
-  return const FlutterSecureStorage();
+  return const FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+    ),
+  );
 });
 
 /// Loaded `.env` / `--dart-define` runtime configuration.
@@ -336,6 +340,37 @@ final savingsAnalyticsProvider =
   return ref
       .watch(financeDaoProvider)
       .watchSavingsAnalytics(endYear: m.year, endMonth: m.month);
+});
+
+/// Reactive stream of active Cashbook lending & borrowing entries with
+/// nested repayment/top-up installments.
+final cashbookEntriesProvider =
+    StreamProvider<List<CashbookEntryWithInstallments>>((ref) {
+  return ref.watch(financeDaoProvider).watchCashbookEntries();
+});
+
+/// Aggregated Cashbook totals (To Receive, To Pay, Net, Active Count) derived
+/// from [cashbookEntriesProvider].
+final cashbookSummaryProvider = Provider<CashbookSummary>((ref) {
+  final entries = ref.watch(cashbookEntriesProvider).valueOrNull ?? const [];
+  var toReceive = 0;
+  var toPay = 0;
+  var active = 0;
+  for (final item in entries) {
+    final rem = item.remainingMinor;
+    if (rem <= 0) continue;
+    active++;
+    if (item.entry.direction == 'lent') {
+      toReceive += rem;
+    } else {
+      toPay += rem;
+    }
+  }
+  return CashbookSummary(
+    toReceiveMinor: toReceive,
+    toPayMinor: toPay,
+    activeCount: active,
+  );
 });
 
 /// Snapshot of automatic cloud synchronization status.

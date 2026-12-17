@@ -346,6 +346,63 @@ class SavingsAnalyticsSummary {
   });
 }
 
+/// Cashbook lent/borrowed entry paired with its partial installment history.
+class CashbookEntryWithInstallments {
+  final CashbookEntry entry;
+  final List<CashbookInstallment> installments;
+
+  const CashbookEntryWithInstallments({
+    required this.entry,
+    required this.installments,
+  });
+
+  int get additionalPrincipalMinor {
+    var sum = 0;
+    for (final inst in installments) {
+      if (inst.kind == 'principal_add') {
+        sum += inst.amountMinor;
+      }
+    }
+    return sum;
+  }
+
+  int get totalPrincipalMinor => entry.principalMinor + additionalPrincipalMinor;
+
+  int get totalPaidMinor {
+    var sum = 0;
+    for (final inst in installments) {
+      if (inst.kind == 'repayment') {
+        sum += inst.amountMinor;
+      }
+    }
+    return sum;
+  }
+
+  int get remainingMinor =>
+      math.max(0, totalPrincipalMinor - totalPaidMinor);
+
+  bool get isSettled => remainingMinor <= 0;
+
+  double get progressRatio => totalPrincipalMinor > 0
+      ? (totalPaidMinor / totalPrincipalMinor).clamp(0.0, 1.0)
+      : 1.0;
+}
+
+/// Summary totals across all active Cashbook entries.
+class CashbookSummary {
+  final int toReceiveMinor;
+  final int toPayMinor;
+  final int activeCount;
+
+  const CashbookSummary({
+    required this.toReceiveMinor,
+    required this.toPayMinor,
+    required this.activeCount,
+  });
+
+  int get netPositionMinor => toReceiveMinor - toPayMinor;
+}
+
 /// Multi-criteria filter configuration for the Records Ledger feed.
 class TransactionFilter {
   final String searchQuery;
@@ -394,7 +451,16 @@ class TransactionFilter {
 }
 
 @DriftAccessor(
-  tables: [Accounts, Categories, Transactions, Budgets, Bills, SavingsGoals],
+  tables: [
+    Accounts,
+    Categories,
+    Transactions,
+    Budgets,
+    Bills,
+    SavingsGoals,
+    CashbookEntries,
+    CashbookInstallments,
+  ],
 )
 class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
   FinanceDao(super.db);
@@ -1358,6 +1424,42 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
     return query.get();
   }
 
+  Future<List<Bill>> fetchBillsUpdatedAfter(DateTime? watermark) {
+    final query = select(bills);
+    if (watermark != null) {
+      query.where((b) => b.updatedAt.isBiggerThanValue(watermark));
+    }
+    return query.get();
+  }
+
+  Future<List<SavingsGoal>> fetchSavingsGoalsUpdatedAfter(DateTime? watermark) {
+    final query = select(savingsGoals);
+    if (watermark != null) {
+      query.where((g) => g.updatedAt.isBiggerThanValue(watermark));
+    }
+    return query.get();
+  }
+
+  Future<List<CashbookEntry>> fetchCashbookEntriesUpdatedAfter(
+    DateTime? watermark,
+  ) {
+    final query = select(cashbookEntries);
+    if (watermark != null) {
+      query.where((e) => e.updatedAt.isBiggerThanValue(watermark));
+    }
+    return query.get();
+  }
+
+  Future<List<CashbookInstallment>> fetchCashbookInstallmentsUpdatedAfter(
+    DateTime? watermark,
+  ) {
+    final query = select(cashbookInstallments);
+    if (watermark != null) {
+      query.where((i) => i.updatedAt.isBiggerThanValue(watermark));
+    }
+    return query.get();
+  }
+
   Future<Account?> getAccountById(String id) =>
       (select(accounts)..where((a) => a.id.equals(id))).getSingleOrNull();
 
@@ -1370,6 +1472,20 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
   Future<Budget?> getBudgetById(String id) =>
       (select(budgets)..where((b) => b.id.equals(id))).getSingleOrNull();
 
+  Future<Bill?> getBillById(String id) =>
+      (select(bills)..where((b) => b.id.equals(id))).getSingleOrNull();
+
+  Future<SavingsGoal?> getSavingsGoalById(String id) =>
+      (select(savingsGoals)..where((g) => g.id.equals(id))).getSingleOrNull();
+
+  Future<CashbookEntry?> getCashbookEntryById(String id) =>
+      (select(cashbookEntries)..where((e) => e.id.equals(id)))
+          .getSingleOrNull();
+
+  Future<CashbookInstallment?> getCashbookInstallmentById(String id) =>
+      (select(cashbookInstallments)..where((i) => i.id.equals(id)))
+          .getSingleOrNull();
+
   Future<void> upsertRawAccount(AccountsCompanion entry) =>
       into(accounts).insertOnConflictUpdate(entry);
 
@@ -1381,6 +1497,20 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
 
   Future<void> upsertRawBudget(BudgetsCompanion entry) =>
       into(budgets).insertOnConflictUpdate(entry);
+
+  Future<void> upsertRawBill(BillsCompanion entry) =>
+      into(bills).insertOnConflictUpdate(entry);
+
+  Future<void> upsertRawSavingsGoal(SavingsGoalsCompanion entry) =>
+      into(savingsGoals).insertOnConflictUpdate(entry);
+
+  Future<void> upsertRawCashbookEntry(CashbookEntriesCompanion entry) =>
+      into(cashbookEntries).insertOnConflictUpdate(entry);
+
+  Future<void> upsertRawCashbookInstallment(
+    CashbookInstallmentsCompanion entry,
+  ) =>
+      into(cashbookInstallments).insertOnConflictUpdate(entry);
 
   /// Fetches full joined transactions within `[start, end)` for CSV/PDF export.
   Future<List<TransactionWithDetails>> fetchTransactionsInRange({
@@ -1430,6 +1560,10 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
     List<Category> categories,
     List<Transaction> transactions,
     List<Budget> budgets,
+    List<Bill> bills,
+    List<SavingsGoal> savingsGoals,
+    List<CashbookEntry> cashbookEntries,
+    List<CashbookInstallment> cashbookInstallments,
   })> fetchBackupSnapshot() async {
     final accs = await (select(accounts)
           ..where((a) => a.isDeleted.equals(false)))
@@ -1437,11 +1571,23 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
     final cats = await (select(categories)
           ..where((c) => c.isDeleted.equals(false)))
         .get();
+    final goals = await (select(savingsGoals)
+          ..where((g) => g.isDeleted.equals(false)))
+        .get();
     final txs = await (select(transactions)
           ..where((t) => t.isDeleted.equals(false)))
         .get();
     final bgs = await (select(budgets)
           ..where((b) => b.isDeleted.equals(false)))
+        .get();
+    final bls = await (select(bills)
+          ..where((b) => b.isDeleted.equals(false)))
+        .get();
+    final cbEntries = await (select(cashbookEntries)
+          ..where((e) => e.isDeleted.equals(false)))
+        .get();
+    final cbInstallments = await (select(cashbookInstallments)
+          ..where((i) => i.isDeleted.equals(false)))
         .get();
 
     return (
@@ -1449,6 +1595,10 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
       categories: cats,
       transactions: txs,
       budgets: bgs,
+      bills: bls,
+      savingsGoals: goals,
+      cashbookEntries: cbEntries,
+      cashbookInstallments: cbInstallments,
     );
   }
 
@@ -1458,6 +1608,10 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
     required List<CategoriesCompanion> categoriesList,
     required List<TransactionsCompanion> transactionsList,
     required List<BudgetsCompanion> budgetsList,
+    List<BillsCompanion> billsList = const [],
+    List<SavingsGoalsCompanion> savingsGoalsList = const [],
+    List<CashbookEntriesCompanion> cashbookEntriesList = const [],
+    List<CashbookInstallmentsCompanion> cashbookInstallmentsList = const [],
   }) async {
     await transaction(() async {
       await batch((b) {
@@ -1471,6 +1625,13 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
           categoriesList,
           mode: InsertMode.insertOrReplace,
         );
+        if (savingsGoalsList.isNotEmpty) {
+          b.insertAll(
+            savingsGoals,
+            savingsGoalsList,
+            mode: InsertMode.insertOrReplace,
+          );
+        }
         b.insertAll(
           transactions,
           transactionsList,
@@ -1481,6 +1642,27 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
           budgetsList,
           mode: InsertMode.insertOrReplace,
         );
+        if (billsList.isNotEmpty) {
+          b.insertAll(
+            bills,
+            billsList,
+            mode: InsertMode.insertOrReplace,
+          );
+        }
+        if (cashbookEntriesList.isNotEmpty) {
+          b.insertAll(
+            cashbookEntries,
+            cashbookEntriesList,
+            mode: InsertMode.insertOrReplace,
+          );
+        }
+        if (cashbookInstallmentsList.isNotEmpty) {
+          b.insertAll(
+            cashbookInstallments,
+            cashbookInstallmentsList,
+            mode: InsertMode.insertOrReplace,
+          );
+        }
       });
     });
   }
@@ -1488,6 +1670,8 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
   /// Atomically wipes all local tables and optionally re-seeds defaults.
   Future<void> wipeAllLocalData({bool reseedDefaults = true}) async {
     await transaction(() async {
+      await delete(cashbookInstallments).go();
+      await delete(cashbookEntries).go();
       await delete(bills).go();
       await delete(budgets).go();
       await delete(transactions).go();
@@ -1839,6 +2023,188 @@ class FinanceDao extends DatabaseAccessor<AppDatabase> with _$FinanceDaoMixin {
         savingsRatePercent: rate,
         daysSavedThisMonth: activeSavedDays.length,
         trailingSixMonths: trend,
+      );
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cashbook (Lent / Borrowed Ledger & Partial Installments)
+  // ---------------------------------------------------------------------------
+
+  Stream<List<CashbookEntryWithInstallments>> watchCashbookEntries() {
+    return customSelect(
+      'SELECT 1',
+      readsFrom: {cashbookEntries, cashbookInstallments},
+    ).watch().asyncMap((_) async {
+      final entries = await (select(cashbookEntries)
+            ..where((e) => e.isDeleted.equals(false))
+            ..orderBy([
+              (e) => OrderingTerm.desc(e.entryDate),
+              (e) => OrderingTerm.desc(e.createdAt),
+            ]))
+          .get();
+
+      final allInst = await (select(cashbookInstallments)
+            ..where((i) => i.isDeleted.equals(false))
+            ..orderBy([
+              (i) => OrderingTerm.desc(i.timestamp),
+              (i) => OrderingTerm.desc(i.createdAt),
+            ]))
+          .get();
+
+      final byEntry = <String, List<CashbookInstallment>>{};
+      for (final inst in allInst) {
+        byEntry.putIfAbsent(inst.entryId, () => []).add(inst);
+      }
+
+      final result = entries
+          .map(
+            (e) => CashbookEntryWithInstallments(
+              entry: e,
+              installments: byEntry[e.id] ?? const [],
+            ),
+          )
+          .toList();
+
+      // Active unsettled records first, then settled records.
+      result.sort((a, b) {
+        if (a.isSettled != b.isSettled) {
+          return a.isSettled ? 1 : -1;
+        }
+        return b.entry.entryDate.compareTo(a.entry.entryDate);
+      });
+
+      return result;
+    });
+  }
+
+  Future<void> upsertCashbookEntry(
+    CashbookEntriesCompanion entry, {
+    bool recordInAccount = false,
+  }) async {
+    final nowUtc = DateTime.now().toUtc();
+    await transaction(() async {
+      await into(cashbookEntries).insertOnConflictUpdate(
+        entry.copyWith(updatedAt: Value(nowUtc)),
+      );
+
+      final accId = entry.accountId.present ? entry.accountId.value : null;
+      if (recordInAccount && accId != null) {
+        final direction = entry.direction.value;
+        final person = entry.personName.value;
+        final amount = entry.principalMinor.value;
+        final ts = entry.entryDate.present
+            ? entry.entryDate.value.toUtc()
+            : nowUtc;
+
+        await into(transactions).insert(
+          TransactionsCompanion.insert(
+            id: UuidGenerator.v4(),
+            amountMinor: amount,
+            type: direction == 'lent' ? 'expense' : 'income',
+            accountId: accId,
+            timestamp: ts,
+            note: Value(
+              direction == 'lent'
+                  ? 'Cashbook lent to $person'
+                  : 'Cashbook borrowed from $person',
+            ),
+            createdAt: Value(nowUtc),
+            updatedAt: Value(nowUtc),
+          ),
+        );
+      }
+    });
+  }
+
+  /// Records a partial/random installment repayment (subtracting from
+  /// remaining principal) or additional principal top-up on [entry].
+  Future<void> recordCashbookInstallment({
+    required CashbookEntry entry,
+    required int amountMinor,
+    String kind = 'repayment', // 'repayment' | 'principal_add'
+    String? accountId,
+    String note = '',
+    bool recordInAccount = false,
+    DateTime? timestamp,
+  }) async {
+    final nowUtc = DateTime.now().toUtc();
+    final effectiveTs = (timestamp ?? nowUtc).toUtc();
+
+    await transaction(() async {
+      await into(cashbookInstallments).insert(
+        CashbookInstallmentsCompanion.insert(
+          id: UuidGenerator.v4(),
+          entryId: entry.id,
+          amountMinor: amountMinor,
+          kind: Value(kind),
+          accountId: Value(accountId),
+          timestamp: effectiveTs,
+          note: Value(note.trim()),
+          createdAt: Value(nowUtc),
+          updatedAt: Value(nowUtc),
+        ),
+      );
+
+      await (update(cashbookEntries)..where((e) => e.id.equals(entry.id)))
+          .write(CashbookEntriesCompanion(updatedAt: Value(nowUtc)));
+
+      if (recordInAccount && accountId != null) {
+        // If we lent money & received repayment -> money comes IN ('income').
+        // If we borrowed money & paid repayment -> money goes OUT ('expense').
+        // Reversed for 'principal_add'.
+        final isInflow = entry.direction == 'lent'
+            ? (kind == 'repayment')
+            : (kind != 'repayment');
+
+        final verb = kind == 'repayment'
+            ? (entry.direction == 'lent' ? 'Received back from' : 'Repaid to')
+            : (entry.direction == 'lent' ? 'Lent more to' : 'Borrowed more from');
+
+        await into(transactions).insert(
+          TransactionsCompanion.insert(
+            id: UuidGenerator.v4(),
+            amountMinor: amountMinor,
+            type: isInflow ? 'income' : 'expense',
+            accountId: accountId,
+            timestamp: effectiveTs,
+            note: Value('Cashbook: $verb ${entry.personName}'),
+            createdAt: Value(nowUtc),
+            updatedAt: Value(nowUtc),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<void> softDeleteCashbookInstallment(String installmentId) {
+    final nowUtc = DateTime.now().toUtc();
+    return (update(cashbookInstallments)
+          ..where((i) => i.id.equals(installmentId)))
+        .write(
+      CashbookInstallmentsCompanion(
+        isDeleted: const Value(true),
+        updatedAt: Value(nowUtc),
+      ),
+    );
+  }
+
+  Future<void> softDeleteCashbookEntry(String entryId) async {
+    final nowUtc = DateTime.now().toUtc();
+    await transaction(() async {
+      await (update(cashbookInstallments)
+            ..where((i) => i.entryId.equals(entryId)))
+          .write(
+        CashbookInstallmentsCompanion(
+          isDeleted: const Value(true),
+          updatedAt: Value(nowUtc),
+        ),
+      );
+      await (update(cashbookEntries)..where((e) => e.id.equals(entryId))).write(
+        CashbookEntriesCompanion(
+          isDeleted: const Value(true),
+          updatedAt: Value(nowUtc),
+        ),
       );
     });
   }

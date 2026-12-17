@@ -47,7 +47,7 @@ lib/
     ├── analytics/                           # Monthly/Yearly Donut, cashflow & savings analytics
     ├── budgeting/                           # Monthly budgets, bills/subscriptions, savings & "Saved Today"
     ├── home/                                # 4-tab BottomAppBar shell + center FAB + notification routing
-    ├── records/                             # Virtualized daily ledger, filters & Excel Spreadsheet view
+    ├── records/                             # Virtualized ledger, Cashbook (lent/borrowed), filters & Excel view
     ├── settings/                            # Preferences, Category Registry & Sync/Backup/Security screen
     └── transactions/                        # FR-01 modal sheet & 4x4 haptic math keypad
 supabase/
@@ -87,7 +87,7 @@ Scaling to major units occurs **only** at the terminal UI/export layer in [`Curr
 
 ---
 
-## 4. Local Database Schema & Migrations (Drift SQLite v3)
+## 4. Local Database Schema & Migrations (Drift SQLite v4)
 
 Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 
@@ -99,17 +99,22 @@ Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 | `Budgets` | `id` (UUIDv4) | `categoryId`, `limitAmountMinor`, `yearMonth` (`YYYY-MM`), `updatedAt`, `isDeleted` |
 | `Bills` | `id` (UUIDv4) | `title`, `amountMinor`, `frequency` (`monthly`/`yearly`), `nextDueDate`, `reminderDaysBefore`, `reminderHour`, `reminderMinute`, `accountId`, `categoryId`, `iconKey`, `colorValue`, `isActive`, `updatedAt`, `isDeleted` |
 | `SavingsGoals` | `id` (UUIDv4) | `title`, `targetAmountMinor`, `defaultDailyAmountMinor`, `fromAccountId`, `toAccountId`, `targetDate`, `reminderEnabled`, `reminderHour`, `reminderMinute`, `iconKey`, `colorValue`, `updatedAt`, `isDeleted` |
+| `CashbookEntries` | `id` (UUIDv4) | `personName`, `direction` (`lent`/`borrowed`), `principalMinor`, `accountId`, `entryDate`, `dueDate`, `note`, `updatedAt`, `isDeleted` |
+| `CashbookInstallments` | `id` (UUIDv4) | `entryId`, `amountMinor`, `kind` (`repayment`/`principal_add`), `accountId`, `timestamp`, `note`, `updatedAt`, `isDeleted` |
 
 ### Migrations
-- `schemaVersion = 3`
+- `schemaVersion = 4`
 - `onUpgrade`:
   - `from < 2`: Creates `bills` table and `idx_bills_next_due`.
   - `from < 3`: Creates `savings_goals` table, adds `goal_id` column to `transactions`, and creates `idx_transactions_goal`.
+  - `from < 4`: Creates `cashbook_entries` and `cashbook_installments` tables and `idx_cashbook_installments_entry`.
 
 ### Dynamic Balance & Planning Calculations
 - **Account Balance (`FinanceDao.watchAccountsWithBalances`):**
   $$\text{Balance} = \text{initial\_balance\_minor} + \sum\text{Income} - \sum\text{Expenses} + \sum\text{Transfers In} - \sum\text{Transfers Out}$$
 - **Saving Plan (`SavingsPlanCalculator.build`):** Computes remaining minor units, days left until `targetDate`, required daily/weekly/monthly targets, pace comparison against `defaultDailyAmountMinor`, projected completion date, and `25% / 50% / 75% / 100%` milestones.
+- **Cashbook Remaining Balance (`CashbookEntryWithInstallments`):**
+  $$\text{Remaining} = \max\Big(0,\ \text{principal\_minor} + \sum\text{principal\_add} - \sum\text{repayment}\Big)$$
 
 ---
 
@@ -127,7 +132,7 @@ Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 6. **Offline Resilience:** `SocketException` / DNS failures (`Failed host lookup`) set `SyncResult(isOffline: true)` cleanly without surfacing raw exceptions.
 
 ### PostgreSQL Schema & Row-Level Security
-[`supabase/schema.sql`](supabase/schema.sql) defines `accounts`, `categories`, `transactions`, and `budgets` with `ENABLE ROW LEVEL SECURITY`, `auth.uid() = user_id` policies, `(user_id, updated_at)` delta indexes, and `public.erase_user_account_and_data()` (`SECURITY DEFINER`) for two-phase account & cloud data erasure.
+[`supabase/schema.sql`](supabase/schema.sql) defines `accounts`, `categories`, `savings_goals`, `transactions` (including `goal_id`), `budgets`, `bills`, `cashbook_entries`, and `cashbook_installments` with `ENABLE ROW LEVEL SECURITY`, `auth.uid() = user_id` policies, `(user_id, updated_at)` delta indexes, and `public.erase_user_account_and_data()` (`SECURITY DEFINER`) for two-phase account & cloud data erasure across all 8 tables.
 
 ---
 
@@ -135,29 +140,34 @@ Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 
 ### App Lock ([`BiometricGuardOverlay`](lib/core/security/biometric_guard.dart))
 - **Methods (`LockMethod`):**
-  - `fingerprint` (`local_auth` with `biometricOnly: true`)
-  - `password` (custom vault password hashed with 2048-round dual 64-bit FNV-1a mixing and stored in AES-256 `FlutterSecureStorage`)
-  - `deviceBiometricOrPin` (`local_auth` with `biometricOnly: false`)
+  - `fingerprint` (`local_auth` with `biometricOnly: true` — Android Fingerprint / iOS Face ID & Touch ID)
+  - `password` (custom vault password hashed with 2048-round dual 64-bit FNV-1a mixing and stored in AES-256 `FlutterSecureStorage` with `KeychainAccessibility.first_unlock_this_device` on iOS)
+  - `deviceBiometricOrPin` (`local_auth` with `biometricOnly: false` — Android Device PIN / iOS Device Passcode fallback)
 - **Timeouts (`LockTimeout`):** `always` (every open), `30s`, `5m`, `1h`, `1d`, persisted via `finledger_lock_last_bg_at` so cold boots and background resumes enforce the exact elapsed interval.
 
 ### Notifications ([`BillNotificationService`](lib/core/utils/bill_notification_service.dart))
-- Requests runtime `POST_NOTIFICATIONS` permission on Android 13+ and alert/badge/sound permissions on iOS.
-- Schedules bill alerts (`AndroidScheduleMode.inexactAllowWhileIdle`) and daily repeating savings alerts (`matchDateTimeComponents: DateTimeComponents.time`) with an interactive **"Saved Today"** action button (`savings:<goalId>` payload routed by `HomeShell`).
-- Reboot persistence handled via `ScheduledNotificationReceiver` and `ScheduledNotificationBootReceiver` in [`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml).
+- Requests runtime `POST_NOTIFICATIONS` permission on Android 13+ and checks/requests alert, badge, and sound permissions via `IOSFlutterLocalNotificationsPlugin` on iOS.
+- Schedules bill alerts (`AndroidScheduleMode.inexactAllowWhileIdle` / iOS `UNCalendarNotificationTrigger`) and daily repeating savings alerts (`matchDateTimeComponents: DateTimeComponents.time`) with an interactive **"Saved Today"** action button on both Android (`AndroidNotificationAction`) and iOS (`DarwinNotificationCategory`).
+- Reboot persistence on Android handled via `ScheduledNotificationReceiver` and `ScheduledNotificationBootReceiver` in [`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml); iOS foreground delivery handled via `UNUserNotificationCenter.current().delegate` in [`AppDelegate.swift`](ios/Runner/AppDelegate.swift).
 
 ### Data Portability ([`DataPortabilityService`](lib/core/utils/data_portability_service.dart))
-- **JSON Cold Backup/Restore:** Uses Android SAF (`FilePicker.saveFile` / `FilePicker.pickFile`) and atomic SQLite `restoreBackupSnapshot()`.
+- **JSON Cold Backup/Restore:** Uses Android SAF / iOS Files document picker (`FilePicker.saveFile` / `FilePicker.pickFile`) with OS share sheet fallback (`ShareParams` passing a valid `sharePositionOrigin` rect for iPadOS) and atomic SQLite `restoreBackupSnapshot()`.
 - **CSV Export:** RFC 4180 formatting prefixed with a UTF-8 BOM (`0xEF, 0xBB, 0xBF`) and including both numeric `Amount` and symbol-formatted `Formatted Amount` columns so Excel renders `₹`, `€`, `£`, `¥`, `$` cleanly.
 - **PDF Statements:** Multi-page `A4` statements embedding [`Roboto-Regular.ttf`](assets/fonts/Roboto-Regular.ttf) and [`Roboto-Bold.ttf`](assets/fonts/Roboto-Bold.ttf) for full offline Unicode currency rendering.
 
 ---
 
-## 7. Android Build, Release Hardening & GitHub Safety
+## 7. Android & iOS Build, Release Hardening & GitHub Safety
 
 ### Android Configuration
 - [`build.gradle.kts`](android/app/build.gradle.kts): `minSdk = 26`, `compileSdk = 37`, `multiDexEnabled = true`, `isCoreLibraryDesugaringEnabled = true` (`desugar_jdk_libs:2.1.4`), and release `isMinifyEnabled = true` + `isShrinkResources = true` with [`proguard-rules.pro`](android/app/proguard-rules.pro).
 - [`MainActivity.kt`](android/app/src/main/kotlin/com/finledger/finledger/MainActivity.kt): Extends `FlutterFragmentActivity` for `BiometricPrompt`.
 - [`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml): Declares only `INTERNET`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `USE_BIOMETRIC`, and `USE_FINGERPRINT` (`maxSdkVersion="27"`), avoiding legacy external storage permissions via Android SAF.
+
+### iOS Configuration
+- [`project.pbxproj`](ios/Runner.xcodeproj/project.pbxproj): `IPHONEOS_DEPLOYMENT_TARGET = 15.0`, `PRODUCT_BUNDLE_IDENTIFIER = com.finledger.finledger`, `TARGETED_DEVICE_FAMILY = "1,2"` (iPhone & iPad), Swift 5, and `AppIcon` asset catalog populated.
+- [`Info.plist`](ios/Runner/Info.plist): Declares `NSFaceIDUsageDescription` for Face ID / Touch ID (`local_auth`), `CFBundleURLTypes` (`com.finledger.finledger://login-callback`) for Supabase Google OAuth2 callback deep links, `UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace` for Files app export/restore, and `ITSAppUsesNonExemptEncryption = false`.
+- [`AppDelegate.swift`](ios/Runner/AppDelegate.swift): Configures `UNUserNotificationCenter.current().delegate` for foreground local notification presentation and notification action callbacks on iOS.
 
 ### GitHub Repository Hygiene
 - `.env`, `.env.*` (except `.env.example`), `*.keystore`, `*.jks`, `key.properties`, `*.sqlite`, `*.db`, `/build/`, `.dart_tool/`, and `.idea/` are excluded in [`.gitignore`](.gitignore) and [`android/.gitignore`](android/.gitignore).

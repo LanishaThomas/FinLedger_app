@@ -21,6 +21,7 @@ class BillNotificationService {
   static const String _savingsChannelName = 'Daily Savings Reminders';
   static const String _savingsChannelDescription =
       'Daily reminders to log your savings transfer';
+  static const String _savingsCategoryId = 'finledger_savings_actions';
 
   final FlutterLocalNotificationsPlugin _plugin;
   final StreamController<String> _payloadController =
@@ -100,13 +101,25 @@ class BillNotificationService {
     tz_data.initializeTimeZones();
 
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const darwinInit = DarwinInitializationSettings(
+    final darwinInit = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
       requestSoundPermission: false,
+      notificationCategories: [
+        DarwinNotificationCategory(
+          _savingsCategoryId,
+          actions: [
+            DarwinNotificationAction.plain(
+              'today_saved',
+              'Saved Today',
+              options: {DarwinNotificationActionOption.foreground},
+            ),
+          ],
+        ),
+      ],
     );
 
-    const initSettings = InitializationSettings(
+    final initSettings = InitializationSettings(
       android: androidInit,
       iOS: darwinInit,
       macOS: darwinInit,
@@ -163,6 +176,18 @@ class BillNotificationService {
           AndroidFlutterLocalNotificationsPlugin>();
       if (androidPlugin != null) {
         return await androidPlugin.areNotificationsEnabled() ?? false;
+      }
+      final iosPlugin = _plugin.resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin>();
+      if (iosPlugin != null) {
+        final perms = await iosPlugin.checkPermissions();
+        return perms?.isEnabled ?? false;
+      }
+      final macPlugin = _plugin.resolvePlatformSpecificImplementation<
+          MacOSFlutterLocalNotificationsPlugin>();
+      if (macPlugin != null) {
+        final perms = await macPlugin.checkPermissions();
+        return perms?.isEnabled ?? false;
       }
       return true;
     } catch (_) {
@@ -234,7 +259,11 @@ class BillNotificationService {
             importance: Importance.high,
             priority: Priority.high,
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         payload: 'bill:${bill.id}',
@@ -311,7 +340,12 @@ class BillNotificationService {
               ),
             ],
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(
+            categoryIdentifier: _savingsCategoryId,
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.time,
@@ -361,7 +395,12 @@ class BillNotificationService {
               ),
             ],
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(
+            categoryIdentifier: _savingsCategoryId,
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
         ),
         payload: 'savings:${goal.id}',
       );
@@ -385,7 +424,11 @@ class BillNotificationService {
             importance: Importance.high,
             priority: Priority.high,
           ),
-          iOS: DarwinNotificationDetails(),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
         ),
       );
     } catch (_) {}

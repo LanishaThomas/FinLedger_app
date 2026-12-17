@@ -43,12 +43,33 @@ void main() {
       limitAmountMinor: 50000,
       yearMonth: '2026-12',
     );
+    await dao.upsertBill(
+      BillsCompanion.insert(
+        id: 'bill-backup-1',
+        title: 'Fiber Internet',
+        amountMinor: 99900,
+        frequency: 'monthly',
+        nextDueDate: DateTime.utc(2026, 12, 25),
+        accountId: const Value('a1-init-checking'),
+      ),
+    );
+    await dao.upsertCashbookEntry(
+      CashbookEntriesCompanion.insert(
+        id: 'cb-backup-1',
+        personName: 'Sam',
+        direction: 'lent',
+        principalMinor: 50000,
+        entryDate: DateTime.utc(2026, 12, 10),
+      ),
+    );
 
     final jsonStr = await portability.buildBackupJsonString();
     final parsed = jsonDecode(jsonStr) as Map<String, dynamic>;
     expect(parsed['schemaVersion'], 1);
     expect((parsed['transactions'] as List).length, 1);
     expect((parsed['budgets'] as List).length, 1);
+    expect((parsed['bills'] as List).length, 1);
+    expect((parsed['cashbookEntries'] as List).length, 1);
 
     // Wipe everything without reseeding, then restore from backup JSON.
     await dao.wipeAllLocalData(reseedDefaults: false);
@@ -58,9 +79,13 @@ void main() {
     expect(summary.accountsCount, 1);
     expect(summary.transactionsCount, 1);
     expect(summary.budgetsCount, 1);
+    expect(summary.billsCount, 1);
+    expect(summary.cashbookEntriesCount, 1);
 
     final accounts = await dao.watchAccountsWithBalances().first;
     expect(accounts.single.currentBalanceMinor, -4599);
+    final cbEntries = await dao.watchCashbookEntries().first;
+    expect(cbEntries.single.entry.personName, 'Sam');
   });
 
   test('generates RFC 4180 CSV and valid multi-page PDF statement bytes',

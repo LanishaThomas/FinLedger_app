@@ -23,16 +23,31 @@ class BackupRestoreSummary {
   final int categoriesCount;
   final int transactionsCount;
   final int budgetsCount;
+  final int billsCount;
+  final int savingsGoalsCount;
+  final int cashbookEntriesCount;
+  final int cashbookInstallmentsCount;
 
   const BackupRestoreSummary({
     required this.accountsCount,
     required this.categoriesCount,
     required this.transactionsCount,
     required this.budgetsCount,
+    this.billsCount = 0,
+    this.savingsGoalsCount = 0,
+    this.cashbookEntriesCount = 0,
+    this.cashbookInstallmentsCount = 0,
   });
 
   int get totalCount =>
-      accountsCount + categoriesCount + transactionsCount + budgetsCount;
+      accountsCount +
+      categoriesCount +
+      transactionsCount +
+      budgetsCount +
+      billsCount +
+      savingsGoalsCount +
+      cashbookEntriesCount +
+      cashbookInstallmentsCount;
 }
 
 /// Data portability engine for JSON Cold Backups (SAF), RFC 4180 CSV exports,
@@ -92,6 +107,7 @@ class DataPortabilityService {
               'accountId': t.accountId,
               'toAccountId': t.toAccountId,
               'categoryId': t.categoryId,
+              'goalId': t.goalId,
               'timestamp': t.timestamp.toUtc().toIso8601String(),
               'note': t.note,
               'createdAt': t.createdAt.toUtc().toIso8601String(),
@@ -108,6 +124,79 @@ class DataPortabilityService {
               'yearMonth': b.yearMonth,
               'createdAt': b.createdAt.toUtc().toIso8601String(),
               'updatedAt': b.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(growable: false),
+      'bills': snapshot.bills
+          .map(
+            (b) => {
+              'id': b.id,
+              'title': b.title,
+              'amountMinor': b.amountMinor,
+              'frequency': b.frequency,
+              'nextDueDate': b.nextDueDate.toUtc().toIso8601String(),
+              'reminderDaysBefore': b.reminderDaysBefore,
+              'reminderHour': b.reminderHour,
+              'reminderMinute': b.reminderMinute,
+              'accountId': b.accountId,
+              'categoryId': b.categoryId,
+              'iconKey': b.iconKey,
+              'colorValue': b.colorValue,
+              'isActive': b.isActive,
+              'note': b.note,
+              'createdAt': b.createdAt.toUtc().toIso8601String(),
+              'updatedAt': b.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(growable: false),
+      'savingsGoals': snapshot.savingsGoals
+          .map(
+            (g) => {
+              'id': g.id,
+              'title': g.title,
+              'targetAmountMinor': g.targetAmountMinor,
+              'defaultDailyAmountMinor': g.defaultDailyAmountMinor,
+              'fromAccountId': g.fromAccountId,
+              'toAccountId': g.toAccountId,
+              'targetDate': g.targetDate?.toUtc().toIso8601String(),
+              'reminderEnabled': g.reminderEnabled,
+              'reminderHour': g.reminderHour,
+              'reminderMinute': g.reminderMinute,
+              'iconKey': g.iconKey,
+              'colorValue': g.colorValue,
+              'createdAt': g.createdAt.toUtc().toIso8601String(),
+              'updatedAt': g.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(growable: false),
+      'cashbookEntries': snapshot.cashbookEntries
+          .map(
+            (e) => {
+              'id': e.id,
+              'personName': e.personName,
+              'direction': e.direction,
+              'principalMinor': e.principalMinor,
+              'accountId': e.accountId,
+              'entryDate': e.entryDate.toUtc().toIso8601String(),
+              'dueDate': e.dueDate?.toUtc().toIso8601String(),
+              'note': e.note,
+              'createdAt': e.createdAt.toUtc().toIso8601String(),
+              'updatedAt': e.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(growable: false),
+      'cashbookInstallments': snapshot.cashbookInstallments
+          .map(
+            (i) => {
+              'id': i.id,
+              'entryId': i.entryId,
+              'amountMinor': i.amountMinor,
+              'kind': i.kind,
+              'accountId': i.accountId,
+              'timestamp': i.timestamp.toUtc().toIso8601String(),
+              'note': i.note,
+              'createdAt': i.createdAt.toUtc().toIso8601String(),
+              'updatedAt': i.updatedAt.toUtc().toIso8601String(),
             },
           )
           .toList(growable: false),
@@ -217,6 +306,7 @@ class DataPortabilityService {
         accountId: Value(m['accountId'] as String),
         toAccountId: Value(m['toAccountId'] as String?),
         categoryId: Value(m['categoryId'] as String?),
+        goalId: Value(m['goalId'] as String?),
         timestamp: Value(DateTime.parse(m['timestamp'] as String).toUtc()),
         note: Value(m['note'] as String? ?? ''),
         createdAt: Value(
@@ -242,11 +332,115 @@ class DataPortabilityService {
       );
     }).toList(growable: false);
 
+    final rawBills = decoded['bills'];
+    final billsList = (rawBills is List ? rawBills : const []).map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      return BillsCompanion(
+        id: Value(m['id'] as String),
+        title: Value(m['title'] as String),
+        amountMinor: Value((m['amountMinor'] as num).toInt()),
+        frequency: Value(m['frequency'] as String),
+        nextDueDate: Value(DateTime.parse(m['nextDueDate'] as String).toUtc()),
+        reminderDaysBefore:
+            Value((m['reminderDaysBefore'] as num?)?.toInt() ?? 1),
+        reminderHour: Value((m['reminderHour'] as num?)?.toInt() ?? 9),
+        reminderMinute: Value((m['reminderMinute'] as num?)?.toInt() ?? 0),
+        accountId: Value(m['accountId'] as String?),
+        categoryId: Value(m['categoryId'] as String?),
+        iconKey: Value(m['iconKey'] as String? ?? 'cat_utilities'),
+        colorValue: Value((m['colorValue'] as num?)?.toInt() ?? 0xFF4F46E5),
+        isActive: Value(m['isActive'] as bool? ?? true),
+        note: Value(m['note'] as String? ?? ''),
+        createdAt: Value(
+          DateTime.tryParse(m['createdAt'] as String? ?? '')?.toUtc() ?? now,
+        ),
+        updatedAt: Value(now),
+        isDeleted: const Value(false),
+      );
+    }).toList(growable: false);
+
+    final rawGoals = decoded['savingsGoals'];
+    final savingsGoalsList =
+        (rawGoals is List ? rawGoals : const []).map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      final rawTargetDate = m['targetDate'] as String?;
+      return SavingsGoalsCompanion(
+        id: Value(m['id'] as String),
+        title: Value(m['title'] as String),
+        targetAmountMinor: Value((m['targetAmountMinor'] as num).toInt()),
+        defaultDailyAmountMinor:
+            Value((m['defaultDailyAmountMinor'] as num).toInt()),
+        fromAccountId: Value(m['fromAccountId'] as String),
+        toAccountId: Value(m['toAccountId'] as String),
+        targetDate: Value(
+          rawTargetDate != null ? DateTime.parse(rawTargetDate).toUtc() : null,
+        ),
+        reminderEnabled: Value(m['reminderEnabled'] as bool? ?? true),
+        reminderHour: Value((m['reminderHour'] as num?)?.toInt() ?? 20),
+        reminderMinute: Value((m['reminderMinute'] as num?)?.toInt() ?? 0),
+        iconKey: Value(m['iconKey'] as String? ?? 'util_savings'),
+        colorValue: Value((m['colorValue'] as num?)?.toInt() ?? 0xFF10B981),
+        createdAt: Value(
+          DateTime.tryParse(m['createdAt'] as String? ?? '')?.toUtc() ?? now,
+        ),
+        updatedAt: Value(now),
+        isDeleted: const Value(false),
+      );
+    }).toList(growable: false);
+
+    final rawCbEntries = decoded['cashbookEntries'];
+    final cashbookEntriesList =
+        (rawCbEntries is List ? rawCbEntries : const []).map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      final rawDueDate = m['dueDate'] as String?;
+      return CashbookEntriesCompanion(
+        id: Value(m['id'] as String),
+        personName: Value(m['personName'] as String),
+        direction: Value(m['direction'] as String),
+        principalMinor: Value((m['principalMinor'] as num).toInt()),
+        accountId: Value(m['accountId'] as String?),
+        entryDate: Value(DateTime.parse(m['entryDate'] as String).toUtc()),
+        dueDate: Value(
+          rawDueDate != null ? DateTime.parse(rawDueDate).toUtc() : null,
+        ),
+        note: Value(m['note'] as String? ?? ''),
+        createdAt: Value(
+          DateTime.tryParse(m['createdAt'] as String? ?? '')?.toUtc() ?? now,
+        ),
+        updatedAt: Value(now),
+        isDeleted: const Value(false),
+      );
+    }).toList(growable: false);
+
+    final rawCbInstallments = decoded['cashbookInstallments'];
+    final cashbookInstallmentsList =
+        (rawCbInstallments is List ? rawCbInstallments : const []).map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      return CashbookInstallmentsCompanion(
+        id: Value(m['id'] as String),
+        entryId: Value(m['entryId'] as String),
+        amountMinor: Value((m['amountMinor'] as num).toInt()),
+        kind: Value(m['kind'] as String? ?? 'repayment'),
+        accountId: Value(m['accountId'] as String?),
+        timestamp: Value(DateTime.parse(m['timestamp'] as String).toUtc()),
+        note: Value(m['note'] as String? ?? ''),
+        createdAt: Value(
+          DateTime.tryParse(m['createdAt'] as String? ?? '')?.toUtc() ?? now,
+        ),
+        updatedAt: Value(now),
+        isDeleted: const Value(false),
+      );
+    }).toList(growable: false);
+
     await dao.restoreBackupSnapshot(
       accountsList: accountsList,
       categoriesList: categoriesList,
       transactionsList: transactionsList,
       budgetsList: budgetsList,
+      billsList: billsList,
+      savingsGoalsList: savingsGoalsList,
+      cashbookEntriesList: cashbookEntriesList,
+      cashbookInstallmentsList: cashbookInstallmentsList,
     );
 
     return BackupRestoreSummary(
@@ -254,6 +448,10 @@ class DataPortabilityService {
       categoriesCount: categoriesList.length,
       transactionsCount: transactionsList.length,
       budgetsCount: budgetsList.length,
+      billsCount: billsList.length,
+      savingsGoalsCount: savingsGoalsList.length,
+      cashbookEntriesCount: cashbookEntriesList.length,
+      cashbookInstallmentsCount: cashbookInstallmentsList.length,
     );
   }
 
@@ -726,6 +924,7 @@ class DataPortabilityService {
     required String fileName,
     required String mimeType,
     required String dialogTitle,
+    Rect? sharePositionOrigin,
   }) async {
     try {
       final savedUri = await FilePicker.saveFile(
@@ -737,6 +936,8 @@ class DataPortabilityService {
       return savedUri != null;
     } catch (_) {
       // Fallback: write to temporary app directory and invoke OS share sheet.
+      // Pass a non-zero sharePositionOrigin so iPadOS UIActivityViewController
+      // popover presentation never crashes.
       final tempDir = await getTemporaryDirectory();
       final tempFile = File(p.join(tempDir.path, fileName));
       await tempFile.writeAsBytes(bytes, flush: true);
@@ -744,6 +945,8 @@ class DataPortabilityService {
         ShareParams(
           files: [XFile(tempFile.path, mimeType: mimeType, name: fileName)],
           subject: dialogTitle,
+          sharePositionOrigin:
+              sharePositionOrigin ?? const Rect.fromLTWH(0, 0, 100, 100),
         ),
       );
       return true;

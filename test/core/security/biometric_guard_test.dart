@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:finledger/core/security/biometric_guard.dart';
@@ -82,6 +84,31 @@ void main() {
       }
       for (final t in LockTimeout.values) {
         expect(LockTimeout.fromStorage(t.storageKey), t);
+      }
+    });
+
+    test('LockMethod platformLabel uses Face ID / Passcode wording on iOS', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        expect(LockMethod.fingerprint.platformLabel, 'Face ID / Touch ID');
+        expect(
+          LockMethod.deviceBiometricOrPin.platformLabel,
+          'Biometrics / Passcode',
+        );
+        expect(LockMethod.password.platformLabel, 'App Password');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        expect(LockMethod.fingerprint.platformLabel, 'Fingerprint');
+        expect(
+          LockMethod.deviceBiometricOrPin.platformLabel,
+          'Fingerprint / Device PIN',
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
       }
     });
   });

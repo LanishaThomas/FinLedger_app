@@ -13,6 +13,7 @@ import '../budgeting/bills_screen.dart';
 import '../budgeting/budgets_screen.dart';
 import '../budgeting/savings_screen.dart';
 import '../budgeting/today_saved_sheet.dart';
+import '../records/cashbook_screen.dart';
 import '../records/records_screen.dart';
 import '../settings/settings_sheet.dart';
 import '../transactions/transaction_sheet.dart';
@@ -100,6 +101,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final colors = context.finColors;
     final syncStatus = ref.watch(autoSyncProvider);
     final dueSoonCount = ref.watch(dueSoonBillsCountProvider);
+    final cashbookSummary = ref.watch(cashbookSummaryProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -129,6 +131,26 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 ),
               ),
             ),
+          IconButton(
+            tooltip: 'Cashbook (Lent & Borrowed)',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const CashbookScreen(),
+                ),
+              );
+            },
+            icon: Badge.count(
+              count: cashbookSummary.activeCount,
+              isLabelVisible: cashbookSummary.activeCount > 0,
+              backgroundColor: colors.brandPrimary,
+              child: Icon(
+                LucideIcons.bookOpen,
+                size: 20,
+                color: colors.textPrimary,
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Subscriptions & Bill Reminders',
             onPressed: () {

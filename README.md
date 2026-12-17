@@ -54,8 +54,14 @@
 - **Interactive Charts:** Tap-to-expand `fl_chart` Donut Chart (automatically grouping categories `< 2%` into `Other`), ranked category breakdown bars, and 6-month / 12-month Income vs. Expense velocity bar charts.
 - **One-Tap Download:** Export **Monthly or Yearly PDF Financial Statements** (with embedded Unicode `Roboto` fonts for `₹`, `€`, `£`, `¥`, `$`) or **RFC 4180 CSV Spreadsheets** (with UTF-8 BOM for clean Excel rendering).
 
-### 8. Security, Custom Categories & Multi-Currency
-- **Configurable App Lock:** Choose **Fingerprint**, **App Password** (4+ chars stored as encrypted digest), or **Fingerprint / Device PIN**, plus lock timing (`Every time app is opened`, `After 30 seconds`, `After 5 minutes`, `After 1 hour`, or `After 1 day`).
+### 8. Personal Cashbook (Lent & Borrowed Tracking)
+- **Always Accessible:** Dedicated **Cashbook** card right on the main Records screen plus a top-bar Cashbook icon with live active-entry badge.
+- **Lent & Borrowed Ledgers:** Track money you lent to someone (`To Receive`) or borrowed from someone (`To Pay Back`), with optional due dates and notes.
+- **Random Partial Installments:** Record repayments in any partial amount (`Full`, `50%`, `25%`, or custom expression) — automatically subtracted from total principal with running progress bars and full installment history (plus one-tap undo or extra principal top-ups).
+- **Optional Account Balance Sync:** Optionally credit/deduct Cashbook entries and installments from any chosen account when money moves.
+
+### 9. Security, Custom Categories & Multi-Currency
+- **Configurable App Lock:** Choose **Fingerprint / Face ID**, **App Password** (4+ chars stored as encrypted digest), or **Biometrics / Device PIN & Passcode**, plus lock timing (`Every time app is opened`, `After 30 seconds`, `After 5 minutes`, `After 1 hour`, or `After 1 day`).
 - **Category Registry:** Separate Income & Expense tabs, custom vector icons & color swatches, and safe soft-archival or atomic reassignment to `Uncategorized`.
 - **Dynamic Currency & Theme:** Switch between `USD ($)`, `INR (₹)`, `EUR (€)`, `GBP (£)`, `JPY (¥)` and `System / Light / Dark` themes.
 - **Unified Data Erasure:** Single **Delete All Data** action clears local SQLite storage and—if signed in—cascades deletion of your Supabase cloud profile and records.
@@ -67,6 +73,7 @@
 ### Prerequisites
 - Flutter SDK `3.22+` (verified on Flutter `3.47.9` / Dart `3.13.7`)
 - Android Studio / Android SDK (`minSdk 26`, `compileSdk 37`) for Android builds
+- Xcode 15+ on macOS (`iOS 15.0+` deployment target) for iOS builds
 
 ### Setup
 1. **Clone the repository and create your local `.env`:**
@@ -86,10 +93,11 @@
    flutter test
    ```
 
-4. **Run on a connected Android phone or build APK:**
+4. **Run on a connected Android/iOS device or build release binaries:**
    ```bash
    flutter run
    flutter build apk --release
+   flutter build ipa --release   # On macOS with Xcode & Apple Signing
    ```
 
 ---

@@ -13,6 +13,7 @@ import '../../core/utils/date_formatters.dart';
 import '../../data/local/finance_dao.dart';
 import '../../data/repository/ledger_providers.dart';
 import '../transactions/transaction_sheet.dart';
+import 'cashbook_screen.dart';
 import 'records_filter_sheet.dart';
 import 'spreadsheet_view_screen.dart';
 
@@ -57,6 +58,7 @@ class _RecordsScreenState extends ConsumerState<RecordsScreen> {
     final summaryAsync = ref.watch(monthlySummaryProvider);
     final groupsAsync = ref.watch(monthlyGroupedTransactionsProvider);
     final filter = ref.watch(transactionFilterProvider);
+    final cashbookSummary = ref.watch(cashbookSummaryProvider);
 
     final hasStructuredFilters = filter.accountIds.isNotEmpty ||
         filter.categoryIds.isNotEmpty ||
@@ -98,6 +100,20 @@ class _RecordsScreenState extends ConsumerState<RecordsScreen> {
                       config: config,
                     ),
                     error: (_, _) => const SizedBox.shrink(),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Cashbook Quick Access Bento Card on Main Screen
+                  _CashbookOverviewCard(
+                    summary: cashbookSummary,
+                    config: config,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CashbookScreen(),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 12),
 
@@ -554,6 +570,98 @@ class _TransactionRow extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CashbookOverviewCard extends StatelessWidget {
+  final CashbookSummary summary;
+  final CurrencyConfig config;
+  final VoidCallback onTap;
+
+  const _CashbookOverviewCard({
+    required this.summary,
+    required this.config,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    final hasActive = summary.activeCount > 0;
+
+    return BentoCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          CategoryBadge(
+            iconKey: 'util_cashbook',
+            baseColor: colors.brandPrimary,
+            size: 38,
+            iconSize: 18,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Cashbook',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (hasActive) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.brandPrimary.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${summary.activeCount} active',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: colors.brandPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  hasActive
+                      ? 'Get ${CurrencyFormatter.format(summary.toReceiveMinor, config: config)} • Pay ${CurrencyFormatter.format(summary.toPayMinor, config: config)}'
+                      : 'Track money lent or borrowed & partial installments',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(
+            LucideIcons.chevronRight,
+            size: 18,
+            color: colors.textSecondary,
+          ),
+        ],
       ),
     );
   }

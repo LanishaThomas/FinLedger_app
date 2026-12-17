@@ -381,4 +381,114 @@ void main() {
     expect(analytics.monthlySavedMinor, 1500);
     expect(analytics.daysSavedThisMonth, 1);
   });
+
+  test('Cashbook tracks lent/borrowed principals and random partial installments', () async {
+    await dao.upsertAccount(
+      AccountsCompanion.insert(
+        id: 'a1-wallet',
+        name: 'Wallet',
+        type: 'cash',
+        initialBalanceMinor: const Value(500000),
+      ),
+    );
+
+    final lentEntry = CashbookEntriesCompanion.insert(
+      id: 'cb-lent-1',
+      personName: 'Rahul',
+      direction: 'lent',
+      principalMinor: 100000, // ₹1,000.00
+      accountId: const Value('a1-wallet'),
+      entryDate: DateTime.utc(2026, 6, 1),
+      note: const Value('Flight split'),
+    );
+    await dao.upsertCashbookEntry(lentEntry, recordInAccount: true);
+
+    var entries = await dao.watchCashbookEntries().first;
+    expect(entries.length, 1);
+    expect(entries.single.remainingMinor, 100000);
+    expect(entries.single.isSettled, isFalse);
+
+    var wallet = (await dao.watchAccountsWithBalances().first)
+        .firstWhere((a) => a.account.id == 'a1-wallet');
+    expect(wallet.currentBalanceMinor, 400000);
+
+    // Random partial installment #1: ₹350.00 back
+    await dao.recordCashbookInstallment(
+      entry: entries.single.entry,
+      amountMinor: 35000,
+      kind: 'repayment',
+      accountId: 'a1-wallet',
+      note: 'UPI 1',
+      recordInAccount: true,
+      timestamp: DateTime.utc(2026, 6, 5),
+    );
+
+    entries = await dao.watchCashbookEntries().first;
+    expect(entries.single.totalPaidMinor, 35000);
+    expect(entries.single.remainingMinor, 65000);
+    expect(entries.single.isSettled, isFalse);
+
+    wallet = (await dao.watchAccountsWithBalances().first)
+        .firstWhere((a) => a.account.id == 'a1-wallet');
+    expect(wallet.currentBalanceMinor, 435000);
+
+    // Borrowed ₹200.00 more (add to principal) and get another ₹850.00 back -> settled!
+    await dao.recordCashbookInstallment(
+      entry: entries.single.entry,
+      amountMinor: 20000,
+      kind: 'principal_add',
+      note: 'Lunch extra',
+      recordInAccount: false,
+      timestamp: DateTime.utc(2026, 6, 7),
+    );
+    entries = await dao.watchCashbookEntries().first;
+    expect(entries.single.totalPrincipalMinor, 120000);
+    expect(entries.single.remainingMinor, 85000);
+
+    await dao.recordCashbookInstallment(
+      entry: entries.single.entry,
+      amountMinor: 85000,
+      kind: 'repayment',
+      note: 'Final settlement',
+      recordInAccount: false,
+      timestamp: DateTime.utc(2026, 6, 10),
+    );
+
+    entries = await dao.watchCashbookEntries().first;
+    expect(entries.single.totalPaidMinor, 120000);
+    expect(entries.single.remainingMinor, 0);
+    expect(entries.single.isSettled, isTrue);
+
+    // Undo final installment -> reverts back to 85000 remaining
+    final finalInst = entries.single.installments.first;
+    await dao.softDeleteCashbookInstallment(finalInst.id);
+    entries = await dao.watchCashbookEntries().first;
+    expect(entries.single.remainingMinor, 85000);
+    expect(entries.single.isSettled, isFalse);
+
+    // Borrowed money + random partial payback
+    await dao.upsertCashbookEntry(
+      CashbookEntriesCompanion.insert(
+        id: 'cb-borrowed-1',
+        personName: 'Anita',
+        direction: 'borrowed',
+        principalMinor: 50000, // ₹500.00
+        entryDate: DateTime.utc(2026, 6, 12),
+      ),
+      recordInAccount: false,
+    );
+    entries = await dao.watchCashbookEntries().first;
+    final borrowed = entries.firstWhere((e) => e.entry.id == 'cb-borrowed-1');
+    await dao.recordCashbookInstallment(
+      entry: borrowed.entry,
+      amountMinor: 12500,
+      kind: 'repayment',
+      note: 'First payback',
+      recordInAccount: false,
+    );
+    entries = await dao.watchCashbookEntries().first;
+    final updatedBorrowed =
+        entries.firstWhere((e) => e.entry.id == 'cb-borrowed-1');
+    expect(updatedBorrowed.remainingMinor, 37500);
+  });
 }

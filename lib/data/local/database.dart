@@ -146,8 +146,56 @@ class SavingsGoals extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Cashbook lent/borrowed ledger entries per person.
+class CashbookEntries extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get personName => text().withLength(min: 1, max: 64)();
+  TextColumn get direction => text()(); // 'lent' or 'borrowed'
+  IntColumn get principalMinor => integer()();
+  TextColumn get accountId => text().nullable().references(Accounts, #id)();
+  DateTimeColumn get entryDate => dateTime()();
+  DateTimeColumn get dueDate => dateTime().nullable()();
+  TextColumn get note =>
+      text().withLength(min: 0, max: 255).withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Partial/random installments (repayments or additional principal) on a
+/// [CashbookEntries] record.
+class CashbookInstallments extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get entryId => text().references(CashbookEntries, #id)();
+  IntColumn get amountMinor => integer()();
+  TextColumn get kind =>
+      text().withDefault(const Constant('repayment'))(); // 'repayment' | 'principal_add'
+  TextColumn get accountId => text().nullable().references(Accounts, #id)();
+  DateTimeColumn get timestamp => dateTime()();
+  TextColumn get note =>
+      text().withLength(min: 0, max: 255).withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DriftDatabase(
-  tables: [Accounts, Categories, Transactions, Budgets, Bills, SavingsGoals],
+  tables: [
+    Accounts,
+    Categories,
+    Transactions,
+    Budgets,
+    Bills,
+    SavingsGoals,
+    CashbookEntries,
+    CashbookInstallments,
+  ],
   daos: [FinanceDao],
 )
 class AppDatabase extends _$AppDatabase {
@@ -157,7 +205,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -193,6 +241,10 @@ class AppDatabase extends _$AppDatabase {
             'CREATE INDEX IF NOT EXISTS idx_bills_next_due '
             'ON bills(next_due_date);',
           );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_cashbook_installments_entry '
+            'ON cashbook_installments(entry_id);',
+          );
 
           // Seed initial default categories and primary checking account.
           await seedDefaults();
@@ -211,6 +263,14 @@ class AppDatabase extends _$AppDatabase {
             await customStatement(
               'CREATE INDEX IF NOT EXISTS idx_transactions_goal '
               'ON transactions(goal_id);',
+            );
+          }
+          if (from < 4) {
+            await m.createTable(cashbookEntries);
+            await m.createTable(cashbookInstallments);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_cashbook_installments_entry '
+              'ON cashbook_installments(entry_id);',
             );
           }
         },

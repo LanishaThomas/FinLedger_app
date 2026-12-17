@@ -91,7 +91,7 @@ class _DataSecurityScreenState extends ConsumerState<DataSecurityScreen> {
     final ok = await notifier.setEnabled(value);
     if (!ok && value) {
       _showSnack(
-        '${current.method.label} authentication is unavailable or cancelled.',
+        '${current.method.platformLabel} authentication is unavailable or cancelled.',
       );
     }
   }
@@ -364,8 +364,8 @@ class _DataSecurityScreenState extends ConsumerState<DataSecurityScreen> {
                       title: const Text('App Lock'),
                       subtitle: Text(
                         lockState.enabled
-                            ? '${lockState.method.label} • ${lockState.timeout.label}'
-                            : 'Protect your vault with Fingerprint or Password',
+                            ? '${lockState.method.platformLabel} • ${lockState.timeout.label}'
+                            : 'Protect your vault with Biometrics or Password',
                       ),
                       value: lockState.enabled,
                       onChanged: _busy ? null : _toggleAppLock,
@@ -382,7 +382,7 @@ class _DataSecurityScreenState extends ConsumerState<DataSecurityScreen> {
                       children: [
                         for (final method in LockMethod.values)
                           ChoiceChip(
-                            label: Text(method.label),
+                            label: Text(method.platformLabel),
                             selected: lockState.method == method,
                             onSelected: _busy
                                 ? null

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -27,6 +28,19 @@ enum LockMethod {
   final String label;
 
   const LockMethod(this.storageKey, this.label);
+
+  /// User-facing label tailored to Apple (Face ID / Touch ID & Passcode) vs
+  /// Android/other platforms.
+  String get platformLabel {
+    final isApple = defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+    if (!isApple) return label;
+    return switch (this) {
+      LockMethod.fingerprint => 'Face ID / Touch ID',
+      LockMethod.password => 'App Password',
+      LockMethod.deviceBiometricOrPin => 'Biometrics / Passcode',
+    };
+  }
 
   static LockMethod fromStorage(String? raw) {
     for (final m in LockMethod.values) {
@@ -210,8 +224,8 @@ class BiometricLockNotifier extends Notifier<BiometricLockState> {
         final verified = await authenticateBiometric(
           biometricOnly: biometricOnly,
           reason: biometricOnly
-              ? 'Verify fingerprint to enable App Lock'
-              : 'Verify biometrics or device PIN to enable App Lock',
+              ? 'Verify ${state.method.platformLabel} to enable App Lock'
+              : 'Verify biometrics or device passcode to enable App Lock',
         );
         if (!verified) return false;
       }
@@ -255,8 +269,8 @@ class BiometricLockNotifier extends Notifier<BiometricLockState> {
       final verified = await authenticateBiometric(
         biometricOnly: biometricOnly,
         reason: biometricOnly
-            ? 'Verify fingerprint to use Fingerprint Lock'
-            : 'Verify biometrics or device PIN',
+            ? 'Verify ${nextMethod.platformLabel} to use biometric lock'
+            : 'Verify biometrics or device passcode',
       );
       if (!verified) return false;
     }
@@ -472,7 +486,7 @@ class _BiometricGuardOverlayState extends ConsumerState<BiometricGuardOverlay>
                           Text(
                             isPasswordMode
                                 ? 'Enter your FinLedger vault password to continue.'
-                                : 'Authenticate with ${lockState.method.label.toLowerCase()} to view your ledger.',
+                                : 'Authenticate with ${lockState.method.platformLabel.toLowerCase()} to view your ledger.',
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
@@ -518,7 +532,7 @@ class _BiometricGuardOverlayState extends ConsumerState<BiometricGuardOverlay>
                               ),
                               label: Text(
                                 lockState.method == LockMethod.fingerprint
-                                    ? 'Unlock with Fingerprint'
+                                    ? 'Unlock with ${lockState.method.platformLabel}'
                                     : 'Unlock Vault',
                               ),
                             ),

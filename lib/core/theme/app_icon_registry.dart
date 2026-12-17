@@ -88,6 +88,10 @@ class AppIconRegistry {
     'util_settings': LucideIcons.settings,
     'util_lock': LucideIcons.lock,
     'util_bell': LucideIcons.bellRing,
+    'util_cashbook': LucideIcons.bookOpen,
+    'cashbook_lent': LucideIcons.arrowUpRight,
+    'cashbook_borrowed': LucideIcons.arrowDownLeft,
+    'cashbook_handcoins': LucideIcons.handCoins,
   };
 
   /// Real subscription & bill presets with brand colors and keyword matching.
