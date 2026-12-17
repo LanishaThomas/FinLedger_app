@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/bill_notification_service.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_formatters.dart';
 import '../../core/utils/math_evaluator.dart';
@@ -182,9 +183,31 @@ class _CashbookEntryFormSheetState
           isDeleted: const Value(false),
         ),
         recordInAccount: !_isEditing && _recordInAccount,
+        isEdit: _isEditing,
+      );
+
+      final notifications = ref.read(billNotificationServiceProvider);
+      if (_dueDate != null) {
+        final enabled = await notifications.areNotificationsEnabled();
+        if (!enabled) {
+          await notifications.requestNotificationPermission();
+        }
+      }
+      await syncCashbookDueReminder(
+        dao: dao,
+        notifications: notifications,
+        config: config,
+        personName: _personController.text.trim(),
+        direction: _direction,
       );
 
       if (mounted) Navigator.of(context).pop();
+    } on StateError catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err.message)),
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -196,6 +219,17 @@ class _CashbookEntryFormSheetState
     final config = ref.watch(currencyConfigProvider);
     final accounts =
         ref.watch(accountsWithBalancesProvider).valueOrNull ?? const [];
+    final allCashbook =
+        ref.watch(cashbookEntriesProvider).valueOrNull ?? const [];
+
+    final sameDirectionPeople = <String>[
+      for (final item in allCashbook)
+        if (item.entry.direction == _direction) item.entry.personName.trim(),
+    ];
+    final typedNorm = _personController.text.trim().toLowerCase();
+    final matchesExistingInDir = !_isEditing &&
+        typedNorm.isNotEmpty &&
+        sameDirectionPeople.any((p) => p.toLowerCase() == typedNorm);
 
     if (_recordInAccount && _selectedAccountId == null && accounts.isNotEmpty) {
       _selectedAccountId = accounts.first.account.id;
@@ -244,6 +278,7 @@ class _CashbookEntryFormSheetState
                 controller: _personController,
                 maxLength: 64,
                 textCapitalization: TextCapitalization.words,
+                onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   labelText: isLent ? 'Person (Who owes you)' : 'Person (Who you owe)',
                   hintText: 'e.g. Rahul, Roommate, Landlord',
@@ -256,6 +291,38 @@ class _CashbookEntryFormSheetState
                   return null;
                 },
               ),
+              if (!_isEditing && sameDirectionPeople.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final name in sameDirectionPeople.take(8)) ...[
+                        ActionChip(
+                          label: Text(name),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            _personController.text = name;
+                            setState(() {});
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (matchesExistingInDir) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Adds (+) directly to ${_personController.text.trim()}\'s existing ${isLent ? 'Lent' : 'Borrowed'} Cashbook.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.brandPrimary,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
 
               TextFormField(
@@ -297,26 +364,15 @@ class _CashbookEntryFormSheetState
                       label: Text('Date: ${DateFormatters.shortDate(_entryDate)}'),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _pickDueDate,
-                      icon: const Icon(LucideIcons.clock, size: 16),
-                      label: Text(
-                        _dueDate == null
-                            ? 'Due Date (Optional)'
-                            : 'Due: ${DateFormatters.shortDate(_dueDate!)}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  if (_dueDate != null)
-                    IconButton(
-                      tooltip: 'Clear due date',
-                      onPressed: () => setState(() => _dueDate = null),
-                      icon: const Icon(LucideIcons.x, size: 16),
-                    ),
                 ],
+              ),
+              const SizedBox(height: 10),
+
+              CashbookDurationSelector(
+                anchorDate: _entryDate,
+                dueDate: _dueDate,
+                onPickCustomDate: _pickDueDate,
+                onChanged: (d) => setState(() => _dueDate = d),
               ),
               const SizedBox(height: 12),
 
@@ -483,6 +539,14 @@ class _CashbookInstallmentSheetState
         note: _noteController.text.trim(),
         recordInAccount: _recordInAccount,
         timestamp: _timestamp.toUtc(),
+      );
+
+      await syncCashbookDueReminder(
+        dao: dao,
+        notifications: ref.read(billNotificationServiceProvider),
+        config: config,
+        personName: widget.item.entry.personName,
+        direction: widget.item.entry.direction,
       );
 
       if (mounted) Navigator.of(context).pop();
@@ -882,6 +946,168 @@ class _AccountSyncSelector extends StatelessWidget {
             const SizedBox(height: 4),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Schedules or cancels the OS due-date reminder for the unique
+/// `(personName, direction)` Cashbook ledger.
+Future<void> syncCashbookDueReminder({
+  required FinanceDao dao,
+  required BillNotificationService notifications,
+  required CurrencyConfig config,
+  required String personName,
+  required String direction,
+}) async {
+  final all = await dao.watchCashbookEntries().first;
+  final norm = personName.trim().toLowerCase();
+  for (final item in all) {
+    if (item.entry.direction == direction &&
+        item.entry.personName.trim().toLowerCase() == norm) {
+      if (item.entry.dueDate != null && !item.isSettled) {
+        await notifications.scheduleCashbookDueReminder(
+          entry: item.entry,
+          remainingMinor: item.remainingMinor,
+          config: config,
+        );
+      } else {
+        await notifications.cancelCashbookDueReminder(item.entry.id);
+      }
+      return;
+    }
+  }
+}
+
+/// Shared duration / due-date quick selector for Cashbook lending & borrowing
+/// used in both [CashbookEntryFormSheet] and Home `+` [TransactionModalSheet].
+class CashbookDurationSelector extends StatelessWidget {
+  final DateTime anchorDate;
+  final DateTime? dueDate;
+  final VoidCallback onPickCustomDate;
+  final ValueChanged<DateTime?> onChanged;
+
+  const CashbookDurationSelector({
+    super.key,
+    required this.anchorDate,
+    required this.dueDate,
+    required this.onPickCustomDate,
+    required this.onChanged,
+  });
+
+  static DateTime _addMonths(DateTime base, int months) {
+    final targetMonth = base.month + months;
+    final year = base.year + (targetMonth - 1) ~/ 12;
+    final month = ((targetMonth - 1) % 12) + 1;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    final day = base.day > lastDay ? lastDay : base.day;
+    return DateTime(year, month, day);
+  }
+
+  static bool _sameDay(DateTime? a, DateTime b) {
+    if (a == null) return false;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    final d7 = anchorDate.add(const Duration(days: 7));
+    final d15 = anchorDate.add(const Duration(days: 15));
+    final m1 = _addMonths(anchorDate, 1);
+    final m3 = _addMonths(anchorDate, 3);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(LucideIcons.clock, size: 14, color: colors.textSecondary),
+            const SizedBox(width: 6),
+            Text(
+              dueDate == null
+                  ? 'Duration / Due Date (Optional)'
+                  : 'Due: ${DateFormatters.shortDate(dueDate!)}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: dueDate == null ? colors.textSecondary : colors.brandPrimary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _DurationChip(
+                label: 'No limit',
+                selected: dueDate == null,
+                onTap: () => onChanged(null),
+              ),
+              const SizedBox(width: 6),
+              _DurationChip(
+                label: '7d',
+                selected: _sameDay(dueDate, d7),
+                onTap: () => onChanged(d7),
+              ),
+              const SizedBox(width: 6),
+              _DurationChip(
+                label: '15d',
+                selected: _sameDay(dueDate, d15),
+                onTap: () => onChanged(d15),
+              ),
+              const SizedBox(width: 6),
+              _DurationChip(
+                label: '1m',
+                selected: _sameDay(dueDate, m1),
+                onTap: () => onChanged(m1),
+              ),
+              const SizedBox(width: 6),
+              _DurationChip(
+                label: '3m',
+                selected: _sameDay(dueDate, m3),
+                onTap: () => onChanged(m3),
+              ),
+              const SizedBox(width: 6),
+              ActionChip(
+                avatar: const Icon(LucideIcons.calendarDays, size: 14),
+                label: const Text('Custom'),
+                onPressed: onPickCustomDate,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DurationChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _DurationChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
+      selectedColor: colors.brandPrimary.withValues(alpha: 0.14),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        color: selected ? colors.brandPrimary : colors.textPrimary,
       ),
     );
   }

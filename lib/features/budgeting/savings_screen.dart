@@ -70,29 +70,6 @@ class _SavingsScreenState extends ConsumerState<SavingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Savings & Goals'),
-        actions: [
-          if (_notificationsEnabled == true)
-            IconButton(
-              tooltip: 'Send test savings notification',
-              onPressed: () {
-                final goals = goalsAsync.valueOrNull ?? const [];
-                if (goals.isEmpty) {
-                  ref
-                      .read(billNotificationServiceProvider)
-                      .showTestNotification(config);
-                } else {
-                  ref
-                      .read(billNotificationServiceProvider)
-                      .showTestSavingsNotification(goals.first.goal, config);
-                }
-              },
-              icon: Icon(
-                LucideIcons.bellRing,
-                size: 20,
-                color: colors.semanticIncome,
-              ),
-            ),
-        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => showSavingsFormSheet(context),

@@ -284,6 +284,30 @@ void main() {
       BillDateHelper.advanceDueDate(DateTime(2024, 2, 29, 9, 0), 'yearly'),
       DateTime(2025, 2, 28, 9, 0),
     );
+    expect(
+      BillDateHelper.nextDueFromLastPaid(
+        DateTime(2026, 12, 10),
+        'monthly',
+        now: DateTime(2026, 12, 17, 10, 0),
+      ),
+      DateTime(2027, 1, 10, 9, 0),
+    );
+    expect(
+      BillDateHelper.nextDueFromLastPaid(
+        DateTime(2025, 11, 5),
+        'monthly',
+        now: DateTime(2026, 12, 17, 10, 0),
+      ),
+      DateTime(2027, 1, 5, 9, 0),
+    );
+    expect(
+      BillDateHelper.nextDueFromLastPaid(
+        DateTime(2026, 12, 10),
+        'yearly',
+        now: DateTime(2026, 12, 17, 10, 0),
+      ),
+      DateTime(2027, 12, 10, 9, 0),
+    );
 
     final due = DateTime(2026, 12, 20, 9, 0);
     await dao.upsertBill(
@@ -310,11 +334,74 @@ void main() {
     );
     expect(scheduled, DateTime(2026, 12, 18, 9, 30));
 
-    final nextDue = await dao.markBillPaid(bills.single);
+    final nextDue = await dao.setBillPeriodPaid(
+      item: bills.single,
+      periodKey: '2026-12',
+      isPaid: true,
+      deductAsExpense: true,
+    );
     expect(nextDue, DateTime(2027, 1, 20, 9, 0));
 
     final balances = await dao.watchAccountsWithBalances().first;
     expect(balances.single.currentBalanceMinor, -19900);
+
+    // Ticking a month WITHOUT reducing expense leaves account balance unchanged.
+    var updatedBills = await dao.watchBills().first;
+    expect(updatedBills.single.isPeriodPaid('2026-12'), isTrue);
+    await dao.setBillPeriodPaid(
+      item: updatedBills.single,
+      periodKey: '2026-11',
+      isPaid: true,
+      deductAsExpense: false,
+    );
+    expect((await dao.watchBills().first).single.isPeriodPaid('2026-11'), isTrue);
+    expect((await dao.watchAccountsWithBalances().first).single.currentBalanceMinor, -19900);
+
+    // Ticking another month from a chosen account deducts from that account.
+    await dao.upsertAccount(
+      AccountsCompanion.insert(
+        id: 'a2-bill-card',
+        name: 'Credit Card',
+        type: 'card',
+        initialBalanceMinor: const Value(50000),
+      ),
+    );
+    updatedBills = await dao.watchBills().first;
+    await dao.setBillPeriodPaid(
+      item: updatedBills.single,
+      periodKey: '2027-01',
+      isPaid: true,
+      deductAsExpense: true,
+      accountId: 'a2-bill-card',
+      amountMinor: 19900,
+    );
+    final allAccounts = await dao.watchAccountsWithBalances().first;
+    final card = allAccounts.firstWhere((a) => a.account.id == 'a2-bill-card');
+    expect(card.currentBalanceMinor, 30100);
+
+    final now = DateTime.now();
+    final subBreakdown = await dao
+        .watchCategoryBreakdownInRange(
+          start: DateTime(now.year, now.month, 1),
+          end: DateTime(now.year, now.month + 1, 1),
+          type: 'expense',
+        )
+        .first;
+    expect(subBreakdown.single.category?.name, 'Subscription');
+    expect(subBreakdown.single.displayLabel, 'Subscription (Cloud Storage)');
+    expect(subBreakdown.single.totalMinor, 39800);
+
+    // Unticking 2027-01 removes its tick and refunds the linked expense.
+    updatedBills = await dao.watchBills().first;
+    await dao.setBillPeriodPaid(
+      item: updatedBills.single,
+      periodKey: '2027-01',
+      isPaid: false,
+    );
+    expect((await dao.watchBills().first).single.isPeriodPaid('2027-01'), isFalse);
+    final cardAfterUntick = (await dao.watchAccountsWithBalances().first)
+        .firstWhere((a) => a.account.id == 'a2-bill-card');
+    expect(cardAfterUntick.currentBalanceMinor, 50000);
   });
 
   test('computes savings plan, Today Saved transfer, and savings analytics',
@@ -399,7 +486,7 @@ void main() {
       principalMinor: 100000, // ₹1,000.00
       accountId: const Value('a1-wallet'),
       entryDate: DateTime.utc(2026, 6, 1),
-      note: const Value('Flight split'),
+      note: const Value('Flight split • GoAir'),
     );
     await dao.upsertCashbookEntry(lentEntry, recordInAccount: true);
 
@@ -466,16 +553,17 @@ void main() {
     expect(entries.single.remainingMinor, 85000);
     expect(entries.single.isSettled, isFalse);
 
-    // Borrowed money + random partial payback
+    // Borrowed money (recorded into account) + random partial payback
     await dao.upsertCashbookEntry(
       CashbookEntriesCompanion.insert(
         id: 'cb-borrowed-1',
         personName: 'Anita',
         direction: 'borrowed',
         principalMinor: 50000, // ₹500.00
+        accountId: const Value('a1-wallet'),
         entryDate: DateTime.utc(2026, 6, 12),
       ),
-      recordInAccount: false,
+      recordInAccount: true,
     );
     entries = await dao.watchCashbookEntries().first;
     final borrowed = entries.firstWhere((e) => e.entry.id == 'cb-borrowed-1');
@@ -490,5 +578,78 @@ void main() {
     final updatedBorrowed =
         entries.firstWhere((e) => e.entry.id == 'cb-borrowed-1');
     expect(updatedBorrowed.remainingMinor, 37500);
+
+    // Verify Analytics categorizes Lending (Expense) & Borrowing (Income) with
+    // person names in brackets.
+    final expBreakdown = await dao
+        .watchCategoryBreakdownInRange(
+          start: DateTime.utc(2026, 6, 1),
+          end: DateTime.utc(2026, 7, 1),
+          type: 'expense',
+        )
+        .first;
+    expect(expBreakdown.single.category?.name, 'Lending');
+    expect(expBreakdown.single.displayLabel, 'Lending (Rahul)');
+    expect(expBreakdown.single.totalMinor, 100000);
+
+    final incBreakdown = await dao
+        .watchCategoryBreakdownInRange(
+          start: DateTime.utc(2026, 6, 1),
+          end: DateTime.utc(2026, 7, 1),
+          type: 'income',
+        )
+        .first;
+    expect(incBreakdown.length, 2);
+    expect(incBreakdown.map((i) => i.displayLabel),
+        containsAll(['Borrowing (Anita)', 'Borrowing (Rahul)']));
+    expect(
+      incBreakdown.firstWhere((i) => i.displayLabel == 'Borrowing (Anita)').totalMinor,
+      50000,
+    );
+    expect(
+      incBreakdown.firstWhere((i) => i.displayLabel == 'Borrowing (Rahul)').totalMinor,
+      35000,
+    );
+
+    // Same person added again in Lent ("rahul ") merges into the single Rahul
+    // Lent Cashbook instead of creating a duplicate card, while lending & borrowing
+    // for the same person stay strictly separate (at most 1 in Lent, 1 in Borrowed).
+    await dao.upsertCashbookEntry(
+      CashbookEntriesCompanion.insert(
+        id: 'cb-lent-rahul-dup',
+        personName: '  rahul ',
+        direction: 'lent',
+        principalMinor: 15000,
+        accountId: const Value('a1-wallet'),
+        entryDate: DateTime.utc(2026, 6, 15),
+      ),
+      recordInAccount: true,
+    );
+    await dao.upsertCashbookEntry(
+      CashbookEntriesCompanion.insert(
+        id: 'cb-borrowed-rahul',
+        personName: 'Rahul',
+        direction: 'borrowed',
+        principalMinor: 20000,
+        entryDate: DateTime.utc(2026, 6, 16),
+      ),
+      recordInAccount: false,
+    );
+
+    entries = await dao.watchCashbookEntries().first;
+    final rahulLentList = entries
+        .where((e) =>
+            e.entry.direction == 'lent' &&
+            e.entry.personName.toLowerCase() == 'rahul')
+        .toList();
+    final rahulBorrowedList = entries
+        .where((e) =>
+            e.entry.direction == 'borrowed' &&
+            e.entry.personName.toLowerCase() == 'rahul')
+        .toList();
+    expect(rahulLentList.length, 1);
+    expect(rahulBorrowedList.length, 1);
+    expect(rahulLentList.single.totalPrincipalMinor, 135000);
+    expect(rahulLentList.single.remainingMinor, 100000);
   });
 }

@@ -149,6 +149,21 @@ class DataPortabilityService {
             },
           )
           .toList(growable: false),
+      'billPayments': snapshot.billPayments
+          .map(
+            (p) => {
+              'id': p.id,
+              'billId': p.billId,
+              'periodKey': p.periodKey,
+              'amountMinor': p.amountMinor,
+              'accountId': p.accountId,
+              'transactionId': p.transactionId,
+              'paidAt': p.paidAt.toUtc().toIso8601String(),
+              'createdAt': p.createdAt.toUtc().toIso8601String(),
+              'updatedAt': p.updatedAt.toUtc().toIso8601String(),
+            },
+          )
+          .toList(growable: false),
       'savingsGoals': snapshot.savingsGoals
           .map(
             (g) => {
@@ -432,12 +447,33 @@ class DataPortabilityService {
       );
     }).toList(growable: false);
 
+    final rawBillPayments = decoded['billPayments'];
+    final billPaymentsList =
+        (rawBillPayments is List ? rawBillPayments : const []).map((item) {
+      final m = Map<String, dynamic>.from(item as Map);
+      return BillPaymentsCompanion(
+        id: Value(m['id'] as String),
+        billId: Value(m['billId'] as String),
+        periodKey: Value(m['periodKey'] as String),
+        amountMinor: Value((m['amountMinor'] as num).toInt()),
+        accountId: Value(m['accountId'] as String?),
+        transactionId: Value(m['transactionId'] as String?),
+        paidAt: Value(DateTime.parse(m['paidAt'] as String).toUtc()),
+        createdAt: Value(
+          DateTime.tryParse(m['createdAt'] as String? ?? '')?.toUtc() ?? now,
+        ),
+        updatedAt: Value(now),
+        isDeleted: const Value(false),
+      );
+    }).toList(growable: false);
+
     await dao.restoreBackupSnapshot(
       accountsList: accountsList,
       categoriesList: categoriesList,
       transactionsList: transactionsList,
       budgetsList: budgetsList,
       billsList: billsList,
+      billPaymentsList: billPaymentsList,
       savingsGoalsList: savingsGoalsList,
       cashbookEntriesList: cashbookEntriesList,
       cashbookInstallmentsList: cashbookInstallmentsList,
@@ -771,7 +807,7 @@ class DataPortabilityService {
               data: [
                 for (final item in breakdown)
                   [
-                    item.category?.name ?? 'Uncategorized',
+                    item.displayLabel,
                     '${item.percentage.toStringAsFixed(1)}%',
                     CurrencyFormatter.format(item.totalMinor, config: config),
                   ],

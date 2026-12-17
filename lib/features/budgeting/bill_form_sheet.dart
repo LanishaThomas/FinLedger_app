@@ -49,18 +49,31 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
   late final TextEditingController _noteController;
 
   late String _frequency; // 'monthly' or 'yearly'
-  late DateTime _nextDueDate;
+  late DateTime _lastPaidDate;
   late int _reminderDaysBefore;
   late TimeOfDay _reminderTime;
   String? _selectedCategoryId;
   String? _selectedAccountId;
   late String _selectedIconKey;
   late int _selectedColorValue;
-  bool _manualIconChosen = false;
   bool _isActive = true;
   bool _saving = false;
 
   bool get _isEditing => widget.existing != null;
+
+  DateTime get _computedNextDueDate => BillDateHelper.nextDueFromLastPaid(
+        _lastPaidDate,
+        _frequency,
+        hour: _reminderTime.hour,
+        minute: _reminderTime.minute,
+      );
+
+  SubscriptionIconPreset? get _selectedPreset {
+    for (final p in AppIconRegistry.subscriptionPresets) {
+      if (p.iconKey == _selectedIconKey) return p;
+    }
+    return null;
+  }
 
   @override
   void initState() {
@@ -68,7 +81,12 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
     final b = widget.existing?.bill;
     final config = ref.read(currencyConfigProvider);
 
-    _titleController = TextEditingController(text: b?.title ?? '');
+    _frequency = b?.frequency ?? 'monthly';
+    _selectedIconKey = b?.iconKey ?? 'sub_netflix';
+    _selectedColorValue = b?.colorValue ?? 0xFFE50914;
+    final defaultTitle = _selectedPreset?.label ?? 'Netflix';
+
+    _titleController = TextEditingController(text: b?.title ?? defaultTitle);
     _amountController = TextEditingController(
       text: b != null
           ? CurrencyFormatter.toMajorDecimalString(
@@ -80,9 +98,9 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
     );
     _noteController = TextEditingController(text: b?.note ?? '');
 
-    _frequency = b?.frequency ?? 'monthly';
-    _nextDueDate = b?.nextDueDate.toLocal() ??
-        DateTime.now().add(const Duration(days: 7));
+    _lastPaidDate = b != null
+        ? BillDateHelper.previousCycleDate(b.nextDueDate.toLocal(), _frequency)
+        : DateTime.now();
     _reminderDaysBefore = b?.reminderDaysBefore ?? 1;
     _reminderTime = TimeOfDay(
       hour: b?.reminderHour ?? 9,
@@ -90,9 +108,6 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
     );
     _selectedCategoryId = b?.categoryId;
     _selectedAccountId = b?.accountId;
-    _selectedIconKey = b?.iconKey ?? 'sub_netflix';
-    _selectedColorValue = b?.colorValue ?? 0xFFE50914;
-    _manualIconChosen = b != null;
     _isActive = b?.isActive ?? true;
   }
 
@@ -104,15 +119,15 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
     super.dispose();
   }
 
-  Future<void> _pickDueDate() async {
+  Future<void> _pickLastPaidDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _nextDueDate,
-      firstDate: DateTime(2020),
+      initialDate: _lastPaidDate,
+      firstDate: DateTime(2015),
       lastDate: DateTime(2100),
     );
     if (picked != null && mounted) {
-      setState(() => _nextDueDate = picked);
+      setState(() => _lastPaidDate = picked);
     }
   }
 
@@ -172,13 +187,7 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
 
       final billId = widget.existing?.bill.id ?? UuidGenerator.v4();
       final now = DateTime.now().toUtc();
-      final dueUtc = DateTime(
-        _nextDueDate.year,
-        _nextDueDate.month,
-        _nextDueDate.day,
-        _reminderTime.hour,
-        _reminderTime.minute,
-      ).toUtc();
+      final dueUtc = _computedNextDueDate.toUtc();
 
       final companion = BillsCompanion(
         id: Value(billId),
@@ -403,67 +412,45 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
             ),
             const SizedBox(height: 14),
 
-            TextField(
-              controller: _titleController,
-              maxLength: 64,
-              onChanged: (value) {
-                if (_manualIconChosen) return;
-                final preset = AppIconRegistry.suggestSubscriptionPreset(value);
-                if (preset != null) {
-                  setState(() {
-                    _selectedIconKey = preset.iconKey;
-                    _selectedColorValue = preset.colorValue;
-                  });
-                }
-              },
-              decoration: InputDecoration(
-                labelText: 'Title',
-                hintText: 'e.g. Netflix, Spotify, Rent, Electricity, Jio',
-                counterText: '',
-                prefixIcon: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: CategoryBadge(
-                    iconKey: _selectedIconKey,
-                    baseColor: Color(_selectedColorValue),
-                    size: 32,
-                    iconSize: 16,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // Service / Bill Icon Presets
+            // Service / Bill Icon Presets (Icon Name sets title automatically,
+            // except "Other" which lets the user enter any custom name).
             Text(
-              'Service / App Icon',
+              'Choose Subscription / Bill Icon',
               style: Theme.of(context).textTheme.labelLarge,
             ),
             const SizedBox(height: 8),
             SizedBox(
-              height: 80,
+              height: 82,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: AppIconRegistry.subscriptionPresets.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   final preset = AppIconRegistry.subscriptionPresets[index];
-                  final isSelected = _selectedIconKey == preset.iconKey &&
-                      _selectedColorValue == preset.colorValue;
+                  final isSelected = _selectedIconKey == preset.iconKey;
                   final presetColor = Color(preset.colorValue);
                   return GestureDetector(
                     onTap: () {
                       setState(() {
+                        final wasCustom = _selectedIconKey == 'sub_other';
                         _selectedIconKey = preset.iconKey;
                         _selectedColorValue = preset.colorValue;
-                        _manualIconChosen = true;
-                        if (_titleController.text.trim().isEmpty &&
-                            preset.iconKey != 'sub_other') {
+                        if (preset.iconKey == 'sub_other') {
+                          if (!wasCustom &&
+                              AppIconRegistry.subscriptionPresets.any(
+                                (p) =>
+                                    p.iconKey != 'sub_other' &&
+                                    p.label == _titleController.text.trim(),
+                              )) {
+                            _titleController.clear();
+                          }
+                        } else {
                           _titleController.text = preset.label;
                         }
                       });
                     },
                     child: Container(
-                      width: 68,
+                      width: 72,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 4,
                         vertical: 6,
@@ -492,13 +479,47 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
                             preset.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelSmall,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  fontWeight: isSelected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                           ),
                         ],
                       ),
                     ),
                   );
                 },
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Always editable name field: auto-filled from chosen icon preset,
+            // cleared when picking "Other", and customizable anytime.
+            TextField(
+              controller: _titleController,
+              maxLength: 64,
+              textCapitalization: TextCapitalization.words,
+              decoration: InputDecoration(
+                labelText: _selectedIconKey == 'sub_other'
+                    ? 'Custom Bill / Subscription Name'
+                    : 'Subscription / Bill Name (editable)',
+                hintText: _selectedIconKey == 'sub_other'
+                    ? 'Enter name of your choice (e.g. Society Maintenance)'
+                    : 'Auto-filled from icon; edit if needed',
+                counterText: '',
+                prefixIcon: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: CategoryBadge(
+                    iconKey: _selectedIconKey,
+                    baseColor: Color(_selectedColorValue),
+                    size: 32,
+                    iconSize: 16,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -514,20 +535,20 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
             ),
             const SizedBox(height: 12),
 
-            // Next Due Date & Reminder Time
+            // Last Paid Date (Date Paid Before) & Alert Time
             Row(
               children: [
                 Expanded(
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: _pickDueDate,
+                    onTap: _pickLastPaidDate,
                     child: InputDecorator(
                       decoration: const InputDecoration(
-                        labelText: 'Next Due Date',
+                        labelText: 'Date Paid Before',
                         prefixIcon: Icon(LucideIcons.calendar, size: 17),
                       ),
                       child: Text(
-                        DateFormatters.shortDate(_nextDueDate),
+                        DateFormatters.shortDate(_lastPaidDate),
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ),
@@ -551,6 +572,40 @@ class _BillFormSheetState extends ConsumerState<BillFormSheet> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+
+            // Live Next Due & Repeating Schedule Preview
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: colors.brandPrimary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: colors.brandPrimary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.repeat,
+                    size: 16,
+                    color: colors.brandPrimary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Next due: ${DateFormatters.shortDate(_computedNextDueDate)} • '
+                      'Repeats ${_frequency == 'yearly' ? 'every year' : 'every month'}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
 

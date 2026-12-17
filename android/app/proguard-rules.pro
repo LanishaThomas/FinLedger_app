@@ -26,3 +26,7 @@
 }
 -dontwarn com.google.crypto.tink.**
 -dontwarn javax.annotation.**
+
+# Local Scheduled Notifications & Gson Deserialization (flutter_local_notifications)
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keepclassmembers class com.dexterous.flutterlocalnotifications.models.** { *; }

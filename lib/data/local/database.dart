@@ -185,6 +185,25 @@ class CashbookInstallments extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Monthly/yearly paid period ticks for a [Bills] item, with optional linked
+/// expense [Transactions] record when user opts to deduct from an account.
+class BillPayments extends Table {
+  TextColumn get id => text()(); // UUIDv4
+  TextColumn get billId => text().references(Bills, #id)();
+  TextColumn get periodKey => text().withLength(min: 4, max: 7)(); // 'YYYY-MM' or 'YYYY'
+  IntColumn get amountMinor => integer()();
+  TextColumn get accountId => text().nullable().references(Accounts, #id)();
+  TextColumn get transactionId =>
+      text().nullable().references(Transactions, #id)();
+  DateTimeColumn get paidAt => dateTime()();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+  BoolColumn get isDeleted => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DriftDatabase(
   tables: [
     Accounts,
@@ -192,6 +211,7 @@ class CashbookInstallments extends Table {
     Transactions,
     Budgets,
     Bills,
+    BillPayments,
     SavingsGoals,
     CashbookEntries,
     CashbookInstallments,
@@ -205,7 +225,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -242,6 +262,10 @@ class AppDatabase extends _$AppDatabase {
             'ON bills(next_due_date);',
           );
           await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_bill_payments_bill '
+            'ON bill_payments(bill_id);',
+          );
+          await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_cashbook_installments_entry '
             'ON cashbook_installments(entry_id);',
           );
@@ -271,6 +295,83 @@ class AppDatabase extends _$AppDatabase {
             await customStatement(
               'CREATE INDEX IF NOT EXISTS idx_cashbook_installments_entry '
               'ON cashbook_installments(entry_id);',
+            );
+          }
+          if (from < 5) {
+            await _seedCashbookCategories();
+            final now = DateTime.now().toUtc();
+            await (update(transactions)
+                  ..where(
+                    (t) =>
+                        t.categoryId.isNull() &
+                        t.note.like('Cashbook%') &
+                        t.type.equals('expense'),
+                  ))
+                .write(
+              TransactionsCompanion(
+                categoryId: const Value('c9-cashbook-expense'),
+                updatedAt: Value(now),
+              ),
+            );
+            await (update(transactions)
+                  ..where(
+                    (t) =>
+                        t.categoryId.isNull() &
+                        t.note.like('Cashbook%') &
+                        t.type.equals('income'),
+                  ))
+                .write(
+              TransactionsCompanion(
+                categoryId: const Value('c10-cashbook-income'),
+                updatedAt: Value(now),
+              ),
+            );
+          }
+          if (from < 6) {
+            await _seedCashbookCategories();
+            final now = DateTime.now().toUtc();
+            await (update(categories)
+                  ..where((c) => c.id.equals('c9-cashbook-expense')))
+                .write(
+              CategoriesCompanion(
+                name: const Value('Lending'),
+                updatedAt: Value(now),
+              ),
+            );
+            await (update(categories)
+                  ..where((c) => c.id.equals('c10-cashbook-income')))
+                .write(
+              CategoriesCompanion(
+                name: const Value('Borrowing'),
+                updatedAt: Value(now),
+              ),
+            );
+          }
+          if (from < 7) {
+            await financeDao.consolidateDuplicateCashbookEntries();
+          }
+          if (from < 8) {
+            await _seedCashbookCategories();
+            final now = DateTime.now().toUtc();
+            await (update(transactions)
+                  ..where(
+                    (t) =>
+                        t.type.equals('expense') &
+                        (t.note.like('Bill paid: %') |
+                            t.note.like('Subscription: %')),
+                  ))
+                .write(
+              TransactionsCompanion(
+                categoryId: const Value('c11-subscription-expense'),
+                updatedAt: Value(now),
+              ),
+            );
+          }
+          if (from < 9) {
+            await m.createTable(billPayments);
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_bill_payments_bill '
+              'ON bill_payments(bill_id);',
             );
           }
         },
@@ -341,6 +442,27 @@ class AppDatabase extends _$AppDatabase {
             iconKey: const Value('cat_freelance'),
             colorValue: const Value(0xFF14B8A6),
           ),
+          CategoriesCompanion.insert(
+            id: 'c9-cashbook-expense',
+            name: 'Lending',
+            type: 'expense',
+            iconKey: const Value('cashbook_lent'),
+            colorValue: const Value(0xFF6366F1),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c10-cashbook-income',
+            name: 'Borrowing',
+            type: 'income',
+            iconKey: const Value('cashbook_handcoins'),
+            colorValue: const Value(0xFF14B8A6),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c11-subscription-expense',
+            name: 'Subscription',
+            type: 'expense',
+            iconKey: const Value('sub_other'),
+            colorValue: const Value(0xFF8B5CF6),
+          ),
         ],
         mode: InsertMode.insertOrIgnore,
       );
@@ -355,6 +477,38 @@ class AppDatabase extends _$AppDatabase {
             initialBalanceMinor: const Value(0),
             iconKey: const Value('account_bank'),
             colorValue: const Value(0xFF4F46E5),
+          ),
+        ],
+        mode: InsertMode.insertOrIgnore,
+      );
+    });
+  }
+
+  Future<void> _seedCashbookCategories() async {
+    await batch((b) {
+      b.insertAll(
+        categories,
+        [
+          CategoriesCompanion.insert(
+            id: 'c9-cashbook-expense',
+            name: 'Lending',
+            type: 'expense',
+            iconKey: const Value('cashbook_lent'),
+            colorValue: const Value(0xFF6366F1),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c10-cashbook-income',
+            name: 'Borrowing',
+            type: 'income',
+            iconKey: const Value('cashbook_handcoins'),
+            colorValue: const Value(0xFF14B8A6),
+          ),
+          CategoriesCompanion.insert(
+            id: 'c11-subscription-expense',
+            name: 'Subscription',
+            type: 'expense',
+            iconKey: const Value('sub_other'),
+            colorValue: const Value(0xFF8B5CF6),
           ),
         ],
         mode: InsertMode.insertOrIgnore,

@@ -10,6 +10,7 @@ mixin _$FinanceDaoMixin on DatabaseAccessor<AppDatabase> {
   $TransactionsTable get transactions => attachedDatabase.transactions;
   $BudgetsTable get budgets => attachedDatabase.budgets;
   $BillsTable get bills => attachedDatabase.bills;
+  $BillPaymentsTable get billPayments => attachedDatabase.billPayments;
   $CashbookEntriesTable get cashbookEntries => attachedDatabase.cashbookEntries;
   $CashbookInstallmentsTable get cashbookInstallments =>
       attachedDatabase.cashbookInstallments;
@@ -31,6 +32,8 @@ class FinanceDaoManager {
       $$BudgetsTableTableManager(_db.attachedDatabase, _db.budgets);
   $$BillsTableTableManager get bills =>
       $$BillsTableTableManager(_db.attachedDatabase, _db.bills);
+  $$BillPaymentsTableTableManager get billPayments =>
+      $$BillPaymentsTableTableManager(_db.attachedDatabase, _db.billPayments);
   $$CashbookEntriesTableTableManager get cashbookEntries =>
       $$CashbookEntriesTableTableManager(
         _db.attachedDatabase,

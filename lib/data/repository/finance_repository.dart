@@ -112,6 +112,8 @@ class FinanceRepository {
           await dao.fetchTransactionsUpdatedAfter(watermark);
       final localBudgets = await dao.fetchBudgetsUpdatedAfter(watermark);
       final localBills = await dao.fetchBillsUpdatedAfter(watermark);
+      final localBillPayments =
+          await dao.fetchBillPaymentsUpdatedAfter(watermark);
       final localCashbookEntries =
           await dao.fetchCashbookEntriesUpdatedAfter(watermark);
       final localCashbookInstallments =
@@ -129,6 +131,7 @@ class FinanceRepository {
         transactions: localTransactions,
         budgets: localBudgets,
         bills: localBills,
+        billPayments: localBillPayments,
         cashbookEntries: localCashbookEntries,
         cashbookInstallments: localCashbookInstallments,
       );
@@ -397,6 +400,45 @@ class FinanceRepository {
               ),
               isActive: Value(row['is_active'] as bool? ?? true),
               note: Value(row['note'] as String? ?? ''),
+              createdAt: Value(
+                DateTime.parse(row['created_at'] as String).toUtc(),
+              ),
+              updatedAt: Value(remoteUpdated),
+              isDeleted: Value(row['is_deleted'] as bool? ?? false),
+            ),
+          );
+          merged++;
+        }
+      }
+
+      for (final row in remote.billPayments) {
+        final localId = UuidGenerator.fromCloudUuid(row['id'] as String);
+        final remoteUpdated =
+            DateTime.parse(row['updated_at'] as String).toUtc();
+        final existing = await dao.getBillPaymentById(localId);
+
+        if (existing == null ||
+            !existing.updatedAt.toUtc().isAfter(remoteUpdated)) {
+          final rawAcc = row['account_id'] as String?;
+          final rawTx = row['transaction_id'] as String?;
+
+          await dao.upsertRawBillPayment(
+            BillPaymentsCompanion(
+              id: Value(localId),
+              billId: Value(
+                UuidGenerator.fromCloudUuid(row['bill_id'] as String),
+              ),
+              periodKey: Value(row['period_key'] as String),
+              amountMinor: Value((row['amount_minor'] as num).toInt()),
+              accountId: Value(
+                rawAcc != null ? UuidGenerator.fromCloudUuid(rawAcc) : null,
+              ),
+              transactionId: Value(
+                rawTx != null ? UuidGenerator.fromCloudUuid(rawTx) : null,
+              ),
+              paidAt: Value(
+                DateTime.parse(row['paid_at'] as String).toUtc(),
+              ),
               createdAt: Value(
                 DateTime.parse(row['created_at'] as String).toUtc(),
               ),

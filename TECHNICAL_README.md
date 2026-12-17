@@ -87,7 +87,7 @@ Scaling to major units occurs **only** at the terminal UI/export layer in [`Curr
 
 ---
 
-## 4. Local Database Schema & Migrations (Drift SQLite v4)
+## 4. Local Database Schema & Migrations (Drift SQLite v9)
 
 Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 
@@ -98,16 +98,22 @@ Defined in [`lib/data/local/database.dart`](lib/data/local/database.dart):
 | `Transactions` | `id` (UUIDv4) | `amountMinor`, `type` (`income`/`expense`/`transfer`), `accountId`, `toAccountId`, `categoryId`, `goalId`, `timestamp`, `note`, `updatedAt`, `isDeleted` |
 | `Budgets` | `id` (UUIDv4) | `categoryId`, `limitAmountMinor`, `yearMonth` (`YYYY-MM`), `updatedAt`, `isDeleted` |
 | `Bills` | `id` (UUIDv4) | `title`, `amountMinor`, `frequency` (`monthly`/`yearly`), `nextDueDate`, `reminderDaysBefore`, `reminderHour`, `reminderMinute`, `accountId`, `categoryId`, `iconKey`, `colorValue`, `isActive`, `updatedAt`, `isDeleted` |
+| `BillPayments` | `id` (UUIDv4) | `billId`, `periodKey` (`YYYY-MM`/`YYYY`), `amountMinor`, `accountId`, `transactionId`, `paidAt`, `updatedAt`, `isDeleted` |
 | `SavingsGoals` | `id` (UUIDv4) | `title`, `targetAmountMinor`, `defaultDailyAmountMinor`, `fromAccountId`, `toAccountId`, `targetDate`, `reminderEnabled`, `reminderHour`, `reminderMinute`, `iconKey`, `colorValue`, `updatedAt`, `isDeleted` |
 | `CashbookEntries` | `id` (UUIDv4) | `personName`, `direction` (`lent`/`borrowed`), `principalMinor`, `accountId`, `entryDate`, `dueDate`, `note`, `updatedAt`, `isDeleted` |
 | `CashbookInstallments` | `id` (UUIDv4) | `entryId`, `amountMinor`, `kind` (`repayment`/`principal_add`), `accountId`, `timestamp`, `note`, `updatedAt`, `isDeleted` |
 
 ### Migrations
-- `schemaVersion = 4`
+- `schemaVersion = 9`
 - `onUpgrade`:
   - `from < 2`: Creates `bills` table and `idx_bills_next_due`.
   - `from < 3`: Creates `savings_goals` table, adds `goal_id` column to `transactions`, and creates `idx_transactions_goal`.
   - `from < 4`: Creates `cashbook_entries` and `cashbook_installments` tables and `idx_cashbook_installments_entry`.
+  - `from < 5`: Seeds Cashbook categories (`c9-cashbook-expense` & `c10-cashbook-income`) and backfills any prior uncategorized Cashbook transactions.
+  - `from < 6`: Separates `c9-cashbook-expense` to `Lending` (`expense`) and `c10-cashbook-income` to `Borrowing` (`income`).
+  - `from < 7`: Consolidates any duplicate Cashbook rows sharing `(lower(trim(personName)), direction)` into one running ledger per person per direction.
+  - `from < 8`: Seeds `Subscription` (`c11-subscription-expense`) category and links paid bill/subscription transactions so Analytics displays `Subscription (<Name>)`.
+  - `from < 9`: Creates `bill_payments` table and `idx_bill_payments_bill` for per-month/year paid tickboxes.
 
 ### Dynamic Balance & Planning Calculations
 - **Account Balance (`FinanceDao.watchAccountsWithBalances`):**

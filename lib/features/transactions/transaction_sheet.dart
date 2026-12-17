@@ -13,6 +13,8 @@ import '../../core/utils/uuid_generator.dart';
 import '../../data/local/database.dart';
 import '../../data/local/finance_dao.dart';
 import '../../data/repository/ledger_providers.dart';
+import '../budgeting/bill_form_sheet.dart';
+import '../records/cashbook_sheets.dart';
 import 'math_keypad.dart';
 
 /// Opens the Add/Edit Transaction & Inline Calculator Modal Sheet (`FR-01`).
@@ -45,10 +47,15 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
   late String _expression;
   late DateTime _timestamp;
   late TextEditingController _noteController;
+  final TextEditingController _personController = TextEditingController();
+  final TextEditingController _customSubController = TextEditingController();
 
   String? _selectedAccountId;
   String? _selectedToAccountId;
   String? _selectedCategoryId;
+  DateTime? _cashbookDueDate;
+  String? _selectedBillId;
+  String? _selectedBillPeriodKey;
   bool _saving = false;
 
   bool get _isEditing => widget.initial != null;
@@ -79,7 +86,62 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
   @override
   void dispose() {
     _noteController.dispose();
+    _personController.dispose();
+    _customSubController.dispose();
     super.dispose();
+  }
+
+  bool _isCashbookCategory(Category? cat, String type) {
+    if (_isEditing || type == 'transfer' || cat == null) return false;
+    final lower = cat.name.trim().toLowerCase();
+    if (type == 'expense') {
+      return cat.id == 'c9-cashbook-expense' || lower == 'lending';
+    }
+    return cat.id == 'c10-cashbook-income' || lower == 'borrowing';
+  }
+
+  bool _isSubscriptionCategory(Category? cat, String type) {
+    if (_isEditing || type != 'expense' || cat == null) return false;
+    final lower = cat.name.trim().toLowerCase();
+    return cat.id == 'c11-subscription-expense' || lower == 'subscription';
+  }
+
+  String _defaultPeriodForBill(BillWithDetails item) {
+    final b = item.bill;
+    final dueLocal = b.nextDueDate.toLocal();
+    if (b.frequency == 'yearly') {
+      final candidate = '${dueLocal.year}';
+      if (!item.isPeriodPaid(candidate)) return candidate;
+      final nowYear = DateTime.now().year;
+      for (final y in [nowYear, nowYear + 1, nowYear - 1, nowYear + 2]) {
+        if (!item.isPeriodPaid('$y')) return '$y';
+      }
+      return candidate;
+    }
+    final dueKey = DateFormatters.yearMonthKey(dueLocal.year, dueLocal.month);
+    if (!item.isPeriodPaid(dueKey)) return dueKey;
+    final now = DateTime.now();
+    final nowKey = DateFormatters.yearMonthKey(now.year, now.month);
+    if (!item.isPeriodPaid(nowKey)) return nowKey;
+    for (var m = 1; m <= 12; m++) {
+      final k = DateFormatters.yearMonthKey(now.year, m);
+      if (!item.isPeriodPaid(k)) return k;
+    }
+    return dueKey;
+  }
+
+  Future<void> _pickCashbookDueDate() async {
+    final initial =
+        _cashbookDueDate ?? _timestamp.add(const Duration(days: 30));
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      setState(() => _cashbookDueDate = picked);
+    }
   }
 
   ({int? amountMinor, String? error}) _evaluate(CurrencyConfig config) {
@@ -180,6 +242,7 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
     required int amountMinor,
     required List<AccountWithBalance> accounts,
     required List<Category> categories,
+    required List<BillWithDetails> bills,
   }) async {
     final accountId =
         _selectedAccountId ?? (accounts.isNotEmpty ? accounts.first.account.id : null);
@@ -187,6 +250,7 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
 
     String? toAccountId;
     String? categoryId;
+    Category? chosenCategory;
 
     if (_type == 'transfer') {
       toAccountId = _selectedToAccountId;
@@ -201,30 +265,161 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
     } else {
       categoryId = _selectedCategoryId ??
           (categories.isNotEmpty ? categories.first.id : null);
+      if (categoryId != null) {
+        for (final c in categories) {
+          if (c.id == categoryId) {
+            chosenCategory = c;
+            break;
+          }
+        }
+      }
+    }
+
+    final isCashbook = _isCashbookCategory(chosenCategory, _type);
+    final isSubscription = _isSubscriptionCategory(chosenCategory, _type);
+    final personName = _personController.text.trim();
+    if (isCashbook && personName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter the person name for Cashbook & Analytics.'),
+        ),
+      );
+      return;
+    }
+
+    BillWithDetails? chosenBill;
+    if (isSubscription &&
+        _selectedBillId != null &&
+        _selectedBillId != '__custom__') {
+      for (final b in bills) {
+        if (b.bill.id == _selectedBillId) {
+          chosenBill = b;
+          break;
+        }
+      }
+    }
+
+    final customSubName = _customSubController.text.trim();
+    if (isSubscription && chosenBill == null && customSubName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Select a subscription or enter a subscription name.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (chosenBill != null) {
+      final pKey = _selectedBillPeriodKey ?? _defaultPeriodForBill(chosenBill);
+      if (chosenBill.isPeriodPaid(pKey)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '"${chosenBill.bill.title}" is already marked paid for $pKey. Pick another month/year.',
+            ),
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _saving = true);
     try {
       final dao = ref.read(financeDaoProvider);
-      final id = widget.initial?.transaction.id ?? UuidGenerator.v4();
       final note = _noteController.text.trim();
 
-      await dao.upsertTransaction(
-        TransactionsCompanion(
-          id: Value(id),
-          amountMinor: Value(amountMinor),
-          type: Value(_type),
-          accountId: Value(accountId),
-          toAccountId: Value(toAccountId),
-          categoryId: Value(categoryId),
-          timestamp: Value(_timestamp.toUtc()),
-          note: Value(note.length > 255 ? note.substring(0, 255) : note),
-          createdAt: _isEditing
-              ? Value(widget.initial!.transaction.createdAt)
-              : Value(DateTime.now().toUtc()),
-          isDeleted: const Value(false),
-        ),
-      );
+      if (isCashbook) {
+        final now = DateTime.now().toUtc();
+        final direction = _type == 'expense' ? 'lent' : 'borrowed';
+        await dao.upsertCashbookEntry(
+          CashbookEntriesCompanion(
+            id: Value(UuidGenerator.v4()),
+            personName: Value(personName),
+            direction: Value(direction),
+            principalMinor: Value(amountMinor),
+            accountId: Value(accountId),
+            entryDate: Value(_timestamp.toUtc()),
+            dueDate: Value(_cashbookDueDate?.toUtc()),
+            note: Value(note),
+            createdAt: Value(now),
+            updatedAt: Value(now),
+            isDeleted: const Value(false),
+          ),
+          recordInAccount: true,
+        );
+
+        final notifications = ref.read(billNotificationServiceProvider);
+        if (_cashbookDueDate != null) {
+          final enabled = await notifications.areNotificationsEnabled();
+          if (!enabled) {
+            await notifications.requestNotificationPermission();
+          }
+        }
+        await syncCashbookDueReminder(
+          dao: dao,
+          notifications: notifications,
+          config: ref.read(currencyConfigProvider),
+          personName: personName,
+          direction: direction,
+        );
+      } else if (isSubscription && chosenBill != null) {
+        final periodKey =
+            _selectedBillPeriodKey ?? _defaultPeriodForBill(chosenBill);
+        final nextDue = await dao.setBillPeriodPaid(
+          item: chosenBill,
+          periodKey: periodKey,
+          isPaid: true,
+          deductAsExpense: true,
+          accountId: accountId,
+          amountMinor: amountMinor,
+        );
+        if (nextDue != null) {
+          await ref.read(billNotificationServiceProvider).scheduleBillReminder(
+                chosenBill.bill.copyWith(nextDueDate: nextDue.toUtc()),
+                ref.read(currencyConfigProvider),
+              );
+        }
+      } else if (isSubscription) {
+        final subCatId = await dao.ensureSubscriptionCategory();
+        final fullNote = note.isNotEmpty
+            ? 'Subscription: $customSubName • $note'
+            : 'Subscription: $customSubName';
+        await dao.upsertTransaction(
+          TransactionsCompanion(
+            id: Value(UuidGenerator.v4()),
+            amountMinor: Value(amountMinor),
+            type: const Value('expense'),
+            accountId: Value(accountId),
+            categoryId: Value(subCatId),
+            timestamp: Value(_timestamp.toUtc()),
+            note: Value(
+              fullNote.length > 255 ? fullNote.substring(0, 255) : fullNote,
+            ),
+            createdAt: Value(DateTime.now().toUtc()),
+            isDeleted: const Value(false),
+          ),
+        );
+      } else {
+        final id = widget.initial?.transaction.id ?? UuidGenerator.v4();
+        await dao.upsertTransaction(
+          TransactionsCompanion(
+            id: Value(id),
+            amountMinor: Value(amountMinor),
+            type: Value(_type),
+            accountId: Value(accountId),
+            toAccountId: Value(toAccountId),
+            categoryId: Value(categoryId),
+            timestamp: Value(_timestamp.toUtc()),
+            note: Value(note.length > 255 ? note.substring(0, 255) : note),
+            createdAt: _isEditing
+                ? Value(widget.initial!.transaction.createdAt)
+                : Value(DateTime.now().toUtc()),
+            isDeleted: const Value(false),
+          ),
+        );
+      }
 
       HapticFeedback.mediumImpact();
       if (mounted) Navigator.of(context).pop();
@@ -294,6 +489,29 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
     final effectiveCategoryId = categories.any((c) => c.id == _selectedCategoryId)
         ? _selectedCategoryId
         : (categories.isNotEmpty ? categories.first.id : null);
+    Category? effectiveCategory;
+    for (final c in categories) {
+      if (c.id == effectiveCategoryId) {
+        effectiveCategory = c;
+        break;
+      }
+    }
+    final isCashbookSelected = _isCashbookCategory(effectiveCategory, _type);
+    final isSubscriptionSelected =
+        _isSubscriptionCategory(effectiveCategory, _type);
+    final bills = ref.watch(billsProvider).valueOrNull ?? const <BillWithDetails>[];
+    final cashbookEntries =
+        ref.watch(cashbookEntriesProvider).valueOrNull ?? const [];
+    final cashbookDirection = _type == 'expense' ? 'lent' : 'borrowed';
+    final knownPeople = <String>[
+      for (final e in cashbookEntries)
+        if (e.entry.direction == cashbookDirection)
+          e.entry.personName.trim(),
+    ];
+    final typedNorm = _personController.text.trim().toLowerCase();
+    final matchesExisting = isCashbookSelected &&
+        typedNorm.isNotEmpty &&
+        knownPeople.any((p) => p.toLowerCase() == typedNorm);
 
     final eval = _evaluate(config);
     final evaluatedMinor = eval.amountMinor;
@@ -521,7 +739,32 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
                     final isSelected = cat.id == effectiveCategoryId;
                     final catColor = Color(cat.colorValue);
                     return GestureDetector(
-                      onTap: () => setState(() => _selectedCategoryId = cat.id),
+                      onTap: () {
+                        setState(() {
+                          _selectedCategoryId = cat.id;
+                          if (_isSubscriptionCategory(cat, _type) &&
+                              _selectedBillId == null &&
+                              bills.isNotEmpty) {
+                            final firstBill = bills.first;
+                            _selectedBillId = firstBill.bill.id;
+                            _selectedBillPeriodKey =
+                                _defaultPeriodForBill(firstBill);
+                            if (_expression.trim().isEmpty) {
+                              _expression =
+                                  CurrencyFormatter.toMajorDecimalString(
+                                firstBill.bill.amountMinor,
+                                decimalPlaces: config.decimalPlaces,
+                                decimalSeparator: config.decimalSeparator,
+                              );
+                            }
+                            if (firstBill.bill.accountId != null &&
+                                accounts.any((a) =>
+                                    a.account.id == firstBill.bill.accountId)) {
+                              _selectedAccountId = firstBill.bill.accountId;
+                            }
+                          }
+                        });
+                      },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 160),
                         width: 78,
@@ -582,6 +825,58 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
                 onTap: _pickDateTime,
               ),
             ],
+
+            if (isCashbookSelected) ...[
+              const SizedBox(height: 12),
+              _CashbookInlineDetailsCard(
+                isLending: _type == 'expense',
+                matchesExisting: matchesExisting,
+                personController: _personController,
+                knownPeople: knownPeople,
+                anchorDate: _timestamp,
+                dueDate: _cashbookDueDate,
+                onPickCustomDate: _pickCashbookDueDate,
+                onDueDateChanged: (d) => setState(() => _cashbookDueDate = d),
+                onPersonChanged: () => setState(() {}),
+              ),
+            ],
+
+            if (isSubscriptionSelected) ...[
+              const SizedBox(height: 12),
+              _SubscriptionInlinePickerCard(
+                bills: bills,
+                selectedBillId: _selectedBillId ??
+                    (bills.isNotEmpty ? bills.first.bill.id : '__custom__'),
+                selectedPeriodKey: _selectedBillPeriodKey,
+                customSubController: _customSubController,
+                config: config,
+                onSelectBill: (billItem) {
+                  setState(() {
+                    if (billItem == null) {
+                      _selectedBillId = '__custom__';
+                      _selectedBillPeriodKey = null;
+                    } else {
+                      _selectedBillId = billItem.bill.id;
+                      _selectedBillPeriodKey = _defaultPeriodForBill(billItem);
+                      _expression = CurrencyFormatter.toMajorDecimalString(
+                        billItem.bill.amountMinor,
+                        decimalPlaces: config.decimalPlaces,
+                        decimalSeparator: config.decimalSeparator,
+                      );
+                      if (billItem.bill.accountId != null &&
+                          accounts.any(
+                              (a) => a.account.id == billItem.bill.accountId)) {
+                        _selectedAccountId = billItem.bill.accountId;
+                      }
+                    }
+                  });
+                },
+                onSelectPeriod: (key) =>
+                    setState(() => _selectedBillPeriodKey = key),
+                onCreateNewSubscription: () => showBillFormSheet(context),
+                onCustomChanged: () => setState(() {}),
+              ),
+            ],
             const SizedBox(height: 10),
 
             // Note Field (max 255 chars)
@@ -617,10 +912,18 @@ class _TransactionModalSheetState extends ConsumerState<TransactionModalSheet> {
                       _selectedAccountId ??= effectiveAccountId;
                       _selectedToAccountId ??= effectiveToAccountId;
                       _selectedCategoryId ??= effectiveCategoryId;
+                      if (isSubscriptionSelected &&
+                          _selectedBillId == null &&
+                          bills.isNotEmpty) {
+                        _selectedBillId = bills.first.bill.id;
+                        _selectedBillPeriodKey ??=
+                            _defaultPeriodForBill(bills.first);
+                      }
                       _save(
                         amountMinor: evaluatedMinor,
                         accounts: accounts,
                         categories: categories,
+                        bills: bills,
                       );
                     }
                   : null,
@@ -820,6 +1123,448 @@ class _DateTimeSelectorButton extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CashbookInlineDetailsCard extends StatelessWidget {
+  final bool isLending;
+  final bool matchesExisting;
+  final TextEditingController personController;
+  final List<String> knownPeople;
+  final DateTime anchorDate;
+  final DateTime? dueDate;
+  final VoidCallback onPickCustomDate;
+  final ValueChanged<DateTime?> onDueDateChanged;
+  final VoidCallback onPersonChanged;
+
+  const _CashbookInlineDetailsCard({
+    required this.isLending,
+    required this.matchesExisting,
+    required this.personController,
+    required this.knownPeople,
+    required this.anchorDate,
+    required this.dueDate,
+    required this.onPickCustomDate,
+    required this.onDueDateChanged,
+    required this.onPersonChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    final accent = isLending ? colors.brandPrimary : colors.semanticIncome;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.bookOpen, size: 15, color: accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isLending
+                      ? 'Cashbook Details • Saves to Cashbook & Lending'
+                      : 'Cashbook Details • Saves to Cashbook & Borrowing',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: personController,
+            maxLength: 64,
+            textCapitalization: TextCapitalization.words,
+            onChanged: (_) => onPersonChanged(),
+            decoration: InputDecoration(
+              labelText: isLending
+                  ? 'Person Name (Who owes you) *'
+                  : 'Person Name (Who you owe) *',
+              hintText: 'e.g. Rahul, Anita',
+              counterText: '',
+              isDense: true,
+              prefixIcon: const Icon(LucideIcons.user, size: 17),
+            ),
+          ),
+          if (knownPeople.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final name in knownPeople.take(8)) ...[
+                    ActionChip(
+                      label: Text(name),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        personController.text = name;
+                        onPersonChanged();
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (matchesExisting) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Adds (+) directly to ${personController.text.trim()}\'s existing ${isLending ? 'Lent' : 'Borrowed'} Cashbook.',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: accent,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          CashbookDurationSelector(
+            anchorDate: anchorDate,
+            dueDate: dueDate,
+            onPickCustomDate: onPickCustomDate,
+            onChanged: onDueDateChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SubscriptionInlinePickerCard extends StatelessWidget {
+  static const _monthNames = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  final List<BillWithDetails> bills;
+  final String selectedBillId;
+  final String? selectedPeriodKey;
+  final TextEditingController customSubController;
+  final CurrencyConfig config;
+  final ValueChanged<BillWithDetails?> onSelectBill;
+  final ValueChanged<String> onSelectPeriod;
+  final VoidCallback onCreateNewSubscription;
+  final VoidCallback onCustomChanged;
+
+  const _SubscriptionInlinePickerCard({
+    required this.bills,
+    required this.selectedBillId,
+    required this.selectedPeriodKey,
+    required this.customSubController,
+    required this.config,
+    required this.onSelectBill,
+    required this.onSelectPeriod,
+    required this.onCreateNewSubscription,
+    required this.onCustomChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    const accent = Color(0xFF8B5CF6);
+
+    BillWithDetails? selectedBill;
+    for (final b in bills) {
+      if (b.bill.id == selectedBillId) {
+        selectedBill = b;
+        break;
+      }
+    }
+    final isCustom = selectedBill == null || selectedBillId == '__custom__';
+    final nowYear = DateTime.now().year;
+
+    final effectivePeriod = selectedBill != null
+        ? (selectedPeriodKey ??
+            (selectedBill.bill.frequency == 'yearly'
+                ? '${selectedBill.bill.nextDueDate.toLocal().year}'
+                : DateFormatters.yearMonthKey(
+                    selectedBill.bill.nextDueDate.toLocal().year,
+                    selectedBill.bill.nextDueDate.toLocal().month,
+                  )))
+        : null;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.repeat, size: 15, color: accent),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'Choose Subscription to Pay',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: onCreateNewSubscription,
+                icon: const Icon(LucideIcons.plus, size: 14),
+                label: const Text('New Bill'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 76,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final item in bills) ...[
+                  _SubBillOptionChip(
+                    title: item.bill.title,
+                    amountText: CurrencyFormatter.format(
+                      item.bill.amountMinor,
+                      config: config,
+                    ),
+                    iconKey: item.bill.iconKey,
+                    baseColor: Color(item.bill.colorValue),
+                    selected: selectedBill?.bill.id == item.bill.id,
+                    onTap: () => onSelectBill(item),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                _SubBillOptionChip(
+                  title: 'Other',
+                  amountText: 'Custom name',
+                  iconKey: 'sub_other',
+                  baseColor: accent,
+                  selected: isCustom,
+                  onTap: () => onSelectBill(null),
+                ),
+              ],
+            ),
+          ),
+          if (selectedBill != null) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (_) {
+                final displayYear =
+                    int.tryParse((effectivePeriod ?? '').split('-').first) ??
+                        nowYear;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      selectedBill!.bill.frequency == 'yearly'
+                          ? 'Paying for Year'
+                          : 'Paying for Month ($displayYear)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (selectedBill.bill.frequency == 'yearly')
+                            for (final yr in [
+                              nowYear - 1,
+                              nowYear,
+                              nowYear + 1,
+                              nowYear + 2,
+                            ]) ...[
+                              _PeriodOptionPill(
+                                label: '$yr',
+                                paid: selectedBill.isPeriodPaid('$yr'),
+                                selected: effectivePeriod == '$yr',
+                                onTap: () => onSelectPeriod('$yr'),
+                              ),
+                              const SizedBox(width: 6),
+                            ]
+                          else
+                            for (var m = 1; m <= 12; m++) ...[
+                              _PeriodOptionPill(
+                                label: _monthNames[m - 1],
+                                paid: selectedBill.isPeriodPaid(
+                                  DateFormatters.yearMonthKey(displayYear, m),
+                                ),
+                                selected: effectivePeriod ==
+                                    DateFormatters.yearMonthKey(displayYear, m),
+                                onTap: () => onSelectPeriod(
+                                  DateFormatters.yearMonthKey(displayYear, m),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ] else ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: customSubController,
+              maxLength: 64,
+              textCapitalization: TextCapitalization.words,
+              onChanged: (_) => onCustomChanged(),
+              decoration: const InputDecoration(
+                labelText: 'Subscription Name *',
+                hintText: 'e.g. Netflix, Spotify, Gym',
+                counterText: '',
+                isDense: true,
+                prefixIcon: Icon(LucideIcons.receipt, size: 17),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SubBillOptionChip extends StatelessWidget {
+  final String title;
+  final String amountText;
+  final String iconKey;
+  final Color baseColor;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SubBillOptionChip({
+    required this.title,
+    required this.amountText,
+    required this.iconKey,
+    required this.baseColor,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 112,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? baseColor.withValues(alpha: 0.14)
+              : colors.surfaceCard,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? baseColor : colors.strokeSubtle,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                CategoryBadge(
+                  iconKey: iconKey,
+                  baseColor: baseColor,
+                  size: 26,
+                  iconSize: 13,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              amountText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTheme.tabularCurrency(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: selected ? baseColor : colors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PeriodOptionPill extends StatelessWidget {
+  final String label;
+  final bool paid;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PeriodOptionPill({
+    required this.label,
+    required this.paid,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.finColors;
+    final activeColor = paid ? colors.semanticIncome : const Color(0xFF8B5CF6);
+    return ChoiceChip(
+      label: Text(paid ? '$label ✓' : label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
+      selectedColor: activeColor.withValues(alpha: 0.16),
+      labelStyle: TextStyle(
+        fontSize: 11.5,
+        fontWeight: selected || paid ? FontWeight.w700 : FontWeight.w500,
+        color: selected || paid ? activeColor : colors.textPrimary,
       ),
     );
   }

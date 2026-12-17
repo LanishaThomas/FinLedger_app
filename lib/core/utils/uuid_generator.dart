@@ -39,6 +39,9 @@ class UuidGenerator {
     'c6-init-entertainment': '00000000-0000-4000-8000-00000000c106',
     'c7-init-housing': '00000000-0000-4000-8000-00000000c107',
     'c8-init-freelance': '00000000-0000-4000-8000-00000000c108',
+    'c9-cashbook-expense': '00000000-0000-4000-8000-00000000c109',
+    'c10-cashbook-income': '00000000-0000-4000-8000-00000000c110',
+    'c11-subscription-expense': '00000000-0000-4000-8000-00000000c111',
   };
 
   static final Map<String, String> _uuidToSeed = {

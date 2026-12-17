@@ -118,6 +118,21 @@ CREATE TABLE IF NOT EXISTS public.bills (
     is_deleted BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+-- BILL PAYMENTS TABLE (Month/Year paid tickboxes for Bills)
+CREATE TABLE IF NOT EXISTS public.bill_payments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    bill_id UUID NOT NULL REFERENCES public.bills(id) ON DELETE CASCADE,
+    period_key VARCHAR(7) NOT NULL,
+    amount_minor BIGINT NOT NULL,
+    account_id UUID REFERENCES public.accounts(id) ON DELETE SET NULL,
+    transaction_id UUID REFERENCES public.transactions(id) ON DELETE SET NULL,
+    paid_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+);
+
 -- CASHBOOK ENTRIES TABLE (Lent / Borrowed per person)
 CREATE TABLE IF NOT EXISTS public.cashbook_entries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -156,6 +171,7 @@ ALTER TABLE public.savings_goals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.budgets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bills ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bill_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cashbook_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cashbook_installments ENABLE ROW LEVEL SECURITY;
 
@@ -195,6 +211,12 @@ CREATE POLICY "Users can fully manage their own bills"
     USING (auth.uid() = user_id)
     WITH CHECK (auth.uid() = user_id);
 
+DROP POLICY IF EXISTS "Users can fully manage their own bill_payments" ON public.bill_payments;
+CREATE POLICY "Users can fully manage their own bill_payments"
+    ON public.bill_payments FOR ALL
+    USING (auth.uid() = user_id)
+    WITH CHECK (auth.uid() = user_id);
+
 DROP POLICY IF EXISTS "Users can fully manage their own cashbook_entries" ON public.cashbook_entries;
 CREATE POLICY "Users can fully manage their own cashbook_entries"
     ON public.cashbook_entries FOR ALL
@@ -214,6 +236,7 @@ CREATE INDEX IF NOT EXISTS idx_savings_goals_sync ON public.savings_goals(user_i
 CREATE INDEX IF NOT EXISTS idx_transactions_sync ON public.transactions(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_budgets_sync ON public.budgets(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_bills_sync ON public.bills(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_bill_payments_sync ON public.bill_payments(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_cashbook_entries_sync ON public.cashbook_entries(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_cashbook_installments_sync ON public.cashbook_installments(user_id, updated_at);
 
@@ -233,6 +256,7 @@ BEGIN
 
     DELETE FROM public.cashbook_installments WHERE user_id = target_uid;
     DELETE FROM public.cashbook_entries WHERE user_id = target_uid;
+    DELETE FROM public.bill_payments WHERE user_id = target_uid;
     DELETE FROM public.bills WHERE user_id = target_uid;
     DELETE FROM public.budgets WHERE user_id = target_uid;
     DELETE FROM public.transactions WHERE user_id = target_uid;

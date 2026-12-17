@@ -12,6 +12,7 @@ class RemoteDeltaPayload {
   final List<Map<String, dynamic>> transactions;
   final List<Map<String, dynamic>> budgets;
   final List<Map<String, dynamic>> bills;
+  final List<Map<String, dynamic>> billPayments;
   final List<Map<String, dynamic>> cashbookEntries;
   final List<Map<String, dynamic>> cashbookInstallments;
 
@@ -22,6 +23,7 @@ class RemoteDeltaPayload {
     required this.transactions,
     required this.budgets,
     this.bills = const [],
+    this.billPayments = const [],
     this.cashbookEntries = const [],
     this.cashbookInstallments = const [],
   });
@@ -33,6 +35,7 @@ class RemoteDeltaPayload {
       transactions.length +
       budgets.length +
       bills.length +
+      billPayments.length +
       cashbookEntries.length +
       cashbookInstallments.length;
 }
@@ -81,6 +84,7 @@ class SupabaseSyncService {
     required List<Transaction> transactions,
     required List<Budget> budgets,
     required List<Bill> bills,
+    required List<BillPayment> billPayments,
     required List<CashbookEntry> cashbookEntries,
     required List<CashbookInstallment> cashbookInstallments,
   }) async {
@@ -129,6 +133,12 @@ class SupabaseSyncService {
       bills.map((b) => _billToRemote(b, userId)).toList(growable: false),
     );
     await upsertBatch(
+      'bill_payments',
+      billPayments
+          .map((p) => _billPaymentToRemote(p, userId))
+          .toList(growable: false),
+    );
+    await upsertBatch(
       'cashbook_entries',
       cashbookEntries
           .map((e) => _cashbookEntryToRemote(e, userId))
@@ -172,6 +182,7 @@ class SupabaseSyncService {
     final transactionsRes = await fetchTable('transactions');
     final budgetsRes = await fetchTable('budgets');
     final billsRes = await fetchTable('bills');
+    final billPaymentsRes = await fetchTable('bill_payments');
     final cbEntriesRes = await fetchTable('cashbook_entries');
     final cbInstallmentsRes = await fetchTable('cashbook_installments');
 
@@ -182,6 +193,7 @@ class SupabaseSyncService {
       transactions: transactionsRes,
       budgets: budgetsRes,
       bills: billsRes,
+      billPayments: billPaymentsRes,
       cashbookEntries: cbEntriesRes,
       cashbookInstallments: cbInstallmentsRes,
     );
@@ -201,6 +213,7 @@ class SupabaseSyncService {
       for (final table in const [
         'cashbook_installments',
         'cashbook_entries',
+        'bill_payments',
         'bills',
         'budgets',
         'transactions',
@@ -359,5 +372,27 @@ class SupabaseSyncService {
         'created_at': i.createdAt.toUtc().toIso8601String(),
         'updated_at': i.updatedAt.toUtc().toIso8601String(),
         'is_deleted': i.isDeleted,
+      };
+
+  Map<String, dynamic> _billPaymentToRemote(
+    BillPayment p,
+    String userId,
+  ) =>
+      {
+        'id': UuidGenerator.toCloudUuid(p.id),
+        'user_id': userId,
+        'bill_id': UuidGenerator.toCloudUuid(p.billId),
+        'period_key': p.periodKey,
+        'amount_minor': p.amountMinor,
+        'account_id': p.accountId != null
+            ? UuidGenerator.toCloudUuid(p.accountId!)
+            : null,
+        'transaction_id': p.transactionId != null
+            ? UuidGenerator.toCloudUuid(p.transactionId!)
+            : null,
+        'paid_at': p.paidAt.toUtc().toIso8601String(),
+        'created_at': p.createdAt.toUtc().toIso8601String(),
+        'updated_at': p.updatedAt.toUtc().toIso8601String(),
+        'is_deleted': p.isDeleted,
       };
 }

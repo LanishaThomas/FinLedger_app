@@ -43,7 +43,29 @@ class _HomeShellState extends ConsumerState<HomeShell>
       if (initial != null) {
         _handlePayload(initial);
       }
+      _syncAllRemindersOnLaunch();
     });
+  }
+
+  Future<void> _syncAllRemindersOnLaunch() async {
+    final notifications = ref.read(billNotificationServiceProvider);
+    final enabled = await notifications.areNotificationsEnabled();
+    if (!enabled) return;
+
+    final dao = ref.read(financeDaoProvider);
+    final config = ref.read(currencyConfigProvider);
+    final billRows = await dao.watchBills().first;
+    final goalRows = await dao.watchSavingsGoalsWithProgress().first;
+    final cashbookRows = await dao.watchCashbookEntries().first;
+
+    await notifications.syncAllReminders(
+      bills: billRows.map((b) => b.bill).toList(growable: false),
+      goals: goalRows.map((g) => g.goal).toList(growable: false),
+      cashbookItems: cashbookRows
+          .map((c) => (entry: c.entry, remainingMinor: c.remainingMinor))
+          .toList(growable: false),
+      config: config,
+    );
   }
 
   @override
@@ -71,6 +93,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
     } else if (payload.startsWith('bill:')) {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => const BillsScreen()),
+      );
+    } else if (payload.startsWith('cashbook:')) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const CashbookScreen()),
       );
     }
   }

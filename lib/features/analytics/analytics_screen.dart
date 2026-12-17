@@ -678,7 +678,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
       } else {
         slices.add(
           _DonutSlice(
-            label: item.category?.name ?? 'Uncategorized',
+            label: item.displayLabel,
             totalMinor: item.totalMinor,
             percentage: item.percentage,
             color: Color(
@@ -810,7 +810,7 @@ class _RankedCategoryBarRow extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      item.category?.name ?? 'Uncategorized',
+                      item.displayLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall,

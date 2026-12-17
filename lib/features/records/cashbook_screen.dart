@@ -81,8 +81,11 @@ class _CashbookScreenState extends ConsumerState<CashbookScreen> {
       ),
     );
     if (confirmed == true) {
-      final repo = ref.read(financeRepositoryProvider);
-      await repo.dao.softDeleteCashbookEntry(item.entry.id);
+      final dao = ref.read(financeDaoProvider);
+      await dao.softDeleteCashbookEntry(item.entry.id);
+      await ref
+          .read(billNotificationServiceProvider)
+          .cancelCashbookDueReminder(item.entry.id);
     }
   }
 
@@ -591,36 +594,40 @@ class _CashbookEntryCardState extends State<_CashbookEntryCard> {
 
           const SizedBox(height: 12),
 
-          // Action Row + History toggle
+          // Direct + / - Action Row inside this Person's Cashbook + Ledger toggle
           Row(
             children: [
-              if (!isSettled)
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: widget.onAddPrincipal,
+                  icon: const Icon(LucideIcons.plus, size: 15),
+                  label: const Text('+ Add'),
+                ),
+              ),
+              if (!isSettled) ...[
+                const SizedBox(width: 8),
                 Expanded(
                   child: FilledButton.tonalIcon(
                     onPressed: widget.onRecordInstallment,
-                    icon: const Icon(LucideIcons.minusCircle, size: 16),
-                    label: Text(
-                      isLent ? 'Got Installment (-)' : 'Pay Installment (-)',
-                    ),
+                    icon: const Icon(LucideIcons.minus, size: 15),
+                    label: Text(isLent ? '- Got Paid' : '- Paid Back'),
                   ),
                 ),
-              if (!isSettled && item.installments.isNotEmpty)
-                const SizedBox(width: 8),
-              if (item.installments.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => setState(() => _expanded = !_expanded),
-                  icon: Icon(
-                    _expanded
-                        ? LucideIcons.chevronUp
-                        : LucideIcons.chevronDown,
-                    size: 16,
-                  ),
-                  label: Text('${item.installments.length} updates'),
+              ],
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: _expanded ? 'Hide ledger' : 'Show ledger history',
+                onPressed: () => setState(() => _expanded = !_expanded),
+                icon: Icon(
+                  _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                  size: 18,
+                  color: colors.textSecondary,
                 ),
+              ),
             ],
           ),
 
-          if (_expanded && item.installments.isNotEmpty) ...[
+          if (_expanded) ...[
             const Divider(height: 20),
             for (final inst in item.installments)
               Padding(
@@ -643,8 +650,8 @@ class _CashbookEntryCardState extends State<_CashbookEntryCard> {
                         children: [
                           Text(
                             inst.kind == 'repayment'
-                                ? 'Installment paid'
-                                : 'Added to principal',
+                                ? (isLent ? 'Paid back (-)' : 'Repaid (-)')
+                                : (isLent ? 'Lent (+)' : 'Borrowed (+)'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -674,7 +681,7 @@ class _CashbookEntryCardState extends State<_CashbookEntryCard> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Undo installment',
+                      tooltip: 'Undo entry',
                       visualDensity: VisualDensity.compact,
                       onPressed: () => widget.onDeleteInstallment(inst),
                       icon: Icon(
@@ -686,6 +693,52 @@ class _CashbookEntryCardState extends State<_CashbookEntryCard> {
                   ],
                 ),
               ),
+            // Initial principal entry at creation of this person's Cashbook
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.plusCircle,
+                    size: 15,
+                    color: colors.brandPrimary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isLent ? 'Initial lent (+)' : 'Initial borrowed (+)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${DateFormatters.shortDate(entry.entryDate.toLocal())}'
+                          '${entry.note.isNotEmpty ? ' • ${entry.note}' : ''}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '+${CurrencyFormatter.format(entry.principalMinor, config: config)}',
+                    style: AppTheme.tabularCurrency(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: colors.brandPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 32),
+                ],
+              ),
+            ),
           ],
         ],
       ),
